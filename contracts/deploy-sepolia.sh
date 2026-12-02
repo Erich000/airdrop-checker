@@ -47,3 +47,17 @@ cat > deployments/11155111.json <<JSON
 }
 JSON
 echo "wrote deployments/11155111.json"
+
+# keep the relayer config in sync so the next step is one command
+ENV_FILE="../edge/relayer/.env.sepolia"
+if [[ -f "$ENV_FILE" ]]; then
+  sed -i.bak "s|^DELEGATE=.*|DELEGATE=$ADDRESS|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+  echo "updated $ENV_FILE (DELEGATE=$ADDRESS)"
+fi
+cat <<TXT
+
+next:
+  1) add to index.html connect-src:  $RPC
+  2) add the relayer origin (https) to connect-src too
+  3) RELAY.url = "https://<relayer-host>" in app.js, then bump app.js?v=
+TXT
