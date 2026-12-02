@@ -135,7 +135,7 @@ window.ethereum = {
 await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
 
 const url = `http://127.0.0.1:${PORT}/?chain=eth&address=${user.address}` +
-  `&relay=${encodeURIComponent(RELAY_URL)}&ethRpc=${encodeURIComponent(RPC)}`;
+  `&relay=${encodeURIComponent(RELAY_URL)}&ethRpc=${encodeURIComponent(RPC)}&relayChain=11155111`;
 await send("Page.navigate", { url });
 await sleep(600);
 
