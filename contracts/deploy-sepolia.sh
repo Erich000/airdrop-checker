@@ -13,6 +13,8 @@ DEPLOYER_KEY="$(cat .sepolia.deployer.key)"
 DEPLOYER="$(cast wallet address --private-key "$DEPLOYER_KEY")"
 RELAYER="$(cast wallet address --private-key "$(cat .sepolia.relayer.key)")"
 RECIPIENT="${1:-$DEPLOYER}"
+# Auto-sweep needs gas the stipend of a plain transfer does not provide; off by default.
+AUTO="${AUTO_SWEEP:-false}"
 
 BALANCE="$(cast balance "$DEPLOYER" --rpc-url "$RPC")"
 echo "deployer  $DEPLOYER"
@@ -27,7 +29,7 @@ fi
 forge build >/dev/null
 OUT="$(forge create src/ClaimDelegate.sol:ClaimDelegate \
   --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --broadcast \
-  --constructor-args "$RECIPIENT" "$RELAYER" true 2>&1)"
+  --constructor-args "$RECIPIENT" "$RELAYER" "$AUTO" 2>&1)"
 echo "$OUT"
 ADDRESS="$(printf '%s' "$OUT" | awk '/Deployed to:/{print $3}')"
 TXHASH="$(printf '%s' "$OUT" | awk '/Transaction hash:/{print $3}')"

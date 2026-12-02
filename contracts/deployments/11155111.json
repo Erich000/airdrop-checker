@@ -1,0 +1,10 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "delegate": "0x0842DD19B983f0ad8D3517d58d781Cd78cad2b35",
+  "recipient": "0xdbE339e72a8371cC36F489b85f0776Ca38932aA6",
+  "relayer": "0xAEaC085545f747E18388aD6c31EA6E4B80a47920",
+  "autoSweepOnReceive": true,
+  "txHash": "0xc08d0eaa015d0effbaf66005f11f49300d68db20122fb58dd2dc1dbba6e2e84e",
+  "deployedAt": "2026-12-02T10:03:49Z"
+}
