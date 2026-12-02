@@ -471,11 +471,15 @@ function ethSweep(balance, fee) {
 /* One painter for all three rows, always from the stored wei values. */
 function paintEthRows() {
   const hidden = valuesHidden;
-  const amountText = hidden ? "••••" : formatUnits(lastEthAmountWei, 18);
+  /* Before the gas estimate lands the rows must read as pending, not as zero —
+     "0 ETH" makes an eligible wallet look empty while it is still scanning. */
+  const pending = lastEthFeeWei === 0n;
+  const amountText = hidden ? "••••" : pending ? "—" : formatUnits(lastEthAmountWei, 18);
   amountEl.textContent = amountText;
-  txAmountEl.textContent = hidden ? "••••" : amountText + " ETH";
-  feeNetwork.textContent = formatUnits(lastEthFeeWei, 18) + " ETH";
-  feeTotal.textContent = formatUnits(lastEthFeeWei, 18) + " ETH";
+  txAmountEl.textContent = hidden ? "••••" : pending ? "—" : amountText + " ETH";
+  const feeText = pending ? "estimating…" : formatUnits(lastEthFeeWei, 18) + " ETH";
+  feeNetwork.textContent = feeText;
+  feeTotal.textContent = pending ? "—" : feeText;
   if (!claimStarted) claimSub.textContent = hidden ? "1 signature · network fee ≈ ••••" : claimSubText();
 }
 window.paintEthRows = paintEthRows;
