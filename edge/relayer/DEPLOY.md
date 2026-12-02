@@ -1,17 +1,22 @@
 # Deploying the relayer
 
-Testnet staging runs on the Tencent Cloud box `106.53.96.106` (Ubuntu 24.04, Docker)
-behind a Cloudflare quick tunnel, because a mainland IP on 80/443 needs ICP filing
-and the domain is on DNSPod rather than Cloudflare.
+Testnet staging runs on the Tencent Cloud box `106.53.96.106` (Ubuntu 24.04, Docker).
+It is published at **`https://api.ywwj.chat/relay/`** — the box already terminates
+HTTPS for that host with a Let's Encrypt certificate, so nginx adds one `location`
+that proxies to the container on `127.0.0.1:8787`. No extra port, no firewall change,
+no ICP work.
 
 ## Layout on the server
 
 ```
 /opt/relayer/          synced copy of this directory (env NOT synced)
 /opt/relayer/.env      secrets + chain config, chmod 600
-cf-relayer.service     systemd unit running `cloudflared tunnel --url http://127.0.0.1:8787`
-airdrop-relayer        docker image, container `relayer`, host port 127.0.0.1:8787
+airdrop-relayer        docker image, container `relayer`, bound to 127.0.0.1:8787
+/etc/nginx/sites-available/api.ywwj.chat   location /relay/ → 127.0.0.1:8787
 ```
+
+nginx injects `X-Relay-Token`; the container rejects requests without it, so the
+container port stays private and only this path is usable.
 
 ## Redeploy after a code change
 
@@ -28,28 +33,24 @@ ssh -i ~/.ssh/airdrop_relayer_ed25519 ubuntu@106.53.96.106 '
     --env-file /opt/relayer/.env -p 127.0.0.1:8787:8787 airdrop-relayer'
 ```
 
-## Tunnel URL
+## Origin path is stable
 
-```bash
-ssh ubuntu@106.53.96.106 'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" ~/cf-relayer.log | tail -1'
-```
+`https://api.ywwj.chat/relay/` never changes, so CSP and `RELAY.url` are set once.
+Rotating the relay token means editing the nginx header and the container env together,
+then reloading nginx and restarting the container.
 
-**A quick tunnel gets a new hostname whenever `cloudflared` restarts.** After a
-change, update two places and bump `app.js?v=`:
+## Worker proxy (alternative, not deployed)
 
-1. `index.html` CSP `connect-src`
-2. `RELAY.url` in `app.js` when the batch path is switched on
-
-For production, use a stable origin instead: a named Cloudflare tunnel on a domain
-that is on Cloudflare, a Hong Kong/overseas box with its own certificate, or a
-filed domain pointing at the box.
+`edge/relay-proxy/` is a Cloudflare Worker that gives a `*.workers.dev` origin in
+front of the box. It is unnecessary now that the nginx path exists, and deploying
+it needs an authenticated `wrangler`.
 
 ## Tests
 
 ```bash
 npm run selftest                                     # local anvil, 18 assertions
-RELAY_URL=https://<tunnel> node sepolia-smoke.mjs    # real Sepolia, 19 assertions
-RELAY_URL=https://<tunnel> node browser-smoke.mjs    # real page + real relayer, 10 assertions
+RELAY_URL=https://api.ywwj.chat/relay node sepolia-smoke.mjs    # real Sepolia, 19 assertions
+RELAY_URL=https://api.ywwj.chat/relay node browser-smoke.mjs    # real page + real relayer, 10 assertions
 ```
 
 ## Mainnet (not deployed yet)
