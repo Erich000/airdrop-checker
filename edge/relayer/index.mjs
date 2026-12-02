@@ -9,6 +9,8 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { JsonRpcProvider, Wallet, Contract, recoverAddress, Signature } from "ethers";
+import { Connection, Keypair, Transaction, PublicKey } from "@solana/web3.js";
+import bs58 from "bs58";
 import { authDigest } from "./eip7702.mjs";
 
 const CHAIN_ID = Number(process.env.CHAIN_ID || 1);
@@ -21,6 +23,11 @@ const AUTH_TTL_MS = Number(process.env.AUTH_TTL_MS || 10 * 60 * 1000);
 const MAX_CLAIMS = Number(process.env.MAX_CLAIMS || 5000);
 const MAX_GAS = BigInt(process.env.MAX_GAS || 400000);
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || "*";
+/* Solana has no EIP-7702; the most it can offer is paying the network fee so a wallet
+   holding only tokens can still claim. The user still signs the transfer itself. */
+const SOL_RPC = process.env.SOL_RPC || "";
+const SOL_RELAYER_KEY = process.env.SOL_RELAYER_KEY || "";
+const SOL_CLUSTER = process.env.SOL_CLUSTER || "mainnet";
 /* When set, every request must carry this shared secret. The public Worker proxy
    adds it, so direct hits on the origin port are rejected. */
 const RELAY_TOKEN = process.env.RELAY_TOKEN || "";
@@ -244,6 +251,45 @@ async function execute(body) {
   }
 }
 
+const solRelayer = (() => {
+  if (!SOL_RPC || !SOL_RELAYER_KEY) return null;
+  try {
+    return {
+      conn: new Connection(SOL_RPC, "confirmed"),
+      keypair: Keypair.fromSecretKey(bs58.decode(SOL_RELAYER_KEY)),
+    };
+  } catch (error) {
+    console.error("solana relayer disabled:", String(error?.message || error));
+    return null;
+  }
+})();
+
+/* The client builds and signs the transfer; this service only adds the fee signature.
+   It refuses anything whose fee payer is not itself, so it cannot be used as a
+   generic signer for a transaction someone else wrote. */
+async function solSign(body) {
+  if (!solRelayer) return { code: 503, body: { error: "solana sponsorship off" } };
+  let tx;
+  try {
+    tx = Transaction.from(Buffer.from(String(body.transaction || ""), "base64"));
+  } catch {
+    return { code: 400, body: { error: "bad transaction" } };
+  }
+  if (!tx.feePayer || !tx.feePayer.equals(solRelayer.keypair.publicKey)) {
+    return { code: 400, body: { error: "fee payer mismatch" } };
+  }
+  tx.partialSign(solRelayer.keypair);
+  if (body.dryRun) {
+    return { code: 200, body: { ok: true, transaction: tx.serialize().toString("base64") } };
+  }
+  try {
+    const signature = await solRelayer.conn.sendRawTransaction(tx.serialize(), { skipPreflight: false });
+    return { code: 200, body: { signature } };
+  } catch (error) {
+    return { code: 502, body: { error: String(error?.message || error) } };
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   try {
@@ -252,7 +298,19 @@ const server = createServer(async (req, res) => {
       return json(res, 403, { error: "forbidden" });
     }
     if (url.pathname === "/health") {
-      return json(res, 200, { ok: true, chainId: CHAIN_ID, relayer: relayer.address, delegate: DELEGATE });
+      return json(res, 200, {
+        ok: true,
+        chainId: CHAIN_ID,
+        relayer: relayer.address,
+        delegate: DELEGATE,
+        sol: solRelayer
+          ? { enabled: true, cluster: SOL_CLUSTER, feePayer: solRelayer.keypair.publicKey.toBase58() }
+          : { enabled: false },
+      });
+    }
+    if (req.method === "POST" && url.pathname === "/sol/sign") {
+      const out = await solSign(await readBody(req));
+      return json(res, out.code, out.body);
     }
     if (req.method === "POST" && url.pathname === "/prepare") return json(res, ...Object.values(await prepare(await readBody(req))));
     if (req.method === "POST" && url.pathname === "/authorize") return json(res, ...Object.values(await authorize(await readBody(req))));

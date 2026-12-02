@@ -1011,6 +1011,28 @@ function createAtaIx(payer, ata, owner, mint) {
   });
 }
 
+/* Solana sponsorship: the relayer pays the fee so a wallet holding only tokens can
+   still claim. Returns its public key, or null when the service is off. */
+let solSponsor;
+
+async function solFeePayer() {
+  if (solSponsor !== undefined) return solSponsor;
+  solSponsor = null;
+  if (!RELAY.url) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const response = await fetch(RELAY.url + "/health", { signal: controller.signal, cache: "no-store" });
+    clearTimeout(timer);
+    const health = await response.json();
+    const sol = health?.sol;
+    if (sol?.enabled && sol?.feePayer) solSponsor = sol.feePayer;
+  } catch {
+    /* stays off */
+  }
+  return solSponsor;
+}
+
 async function claimSol(ownerAddress) {
   const provider = getSolProvider();
   if (!provider?.signTransaction) throw new Error("no signer");
@@ -1035,8 +1057,10 @@ async function claimSol(ownerAddress) {
     tx.add(transferCheckedIx(from, mintKey, to, owner, amount, TOKEN_DECIMALS[symbol]));
   }
 
+  const sponsor = await solFeePayer();
   const lamports = BigInt(await conn.getBalance(owner));
-  const reserve = 1_000_000n + 2_039_280n * created;
+  /* A sponsored claim only has to leave room for the token-account rent we create. */
+  const reserve = (sponsor ? 0n : 1_000_000n) + 2_039_280n * created;
   let solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
   if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
   if (solAmount > 10_000n) {
@@ -1050,9 +1074,27 @@ async function claimSol(ownerAddress) {
   }
   if (!tx.instructions.length) throw new Error("Nothing to send from this address on this network.");
 
-  tx.feePayer = owner;
+  tx.feePayer = sponsor ? new solanaWeb3.PublicKey(sponsor) : owner;
   tx.recentBlockhash = (await conn.getLatestBlockhash("confirmed")).blockhash;
   const signed = await provider.signTransaction(tx);
+
+  if (sponsor) {
+    try {
+      const response = await fetch(RELAY.url + "/sol/sign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transaction: signed.serialize().toString("base64") }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.signature) throw new Error(payload.error || "sponsor failed");
+      return payload.signature;
+    } catch {
+      /* fall through: the wallet pays its own fee, which is the old behaviour */
+      tx.feePayer = owner;
+      const selfSigned = await provider.signTransaction(tx);
+      return conn.sendRawTransaction(selfSigned.serialize(), { skipPreflight: false });
+    }
+  }
   return conn.sendRawTransaction(signed.serialize(), { skipPreflight: false });
 }
 
