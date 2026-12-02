@@ -669,8 +669,28 @@ function unpackAuthorization(result) {
   throw new Error("Unexpected authorization signature");
 }
 
+/* Capability is per wallet build, not per visit: remember the answer for the session. */
+const AUTH_CAP_KEY = "relay_auth_cap";
+
+function authCapability() {
+  try {
+    return sessionStorage.getItem(AUTH_CAP_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setAuthCapability(value) {
+  try {
+    sessionStorage.setItem(AUTH_CAP_KEY, value);
+  } catch {
+    /* private mode: just re-probe next time */
+  }
+}
+
 async function relayClaimEth(address) {
   if (!RELAY.url || !(await relayReady())) return null;
+  if (authCapability() === "no") return null;
   try {
     setMessage(claimStatus, "Preparing…");
     const prepared = await relayRequest("/prepare", { address });
@@ -681,6 +701,7 @@ async function relayClaimEth(address) {
         params: [{ chainId: prepared.chainId, address: prepared.delegate, nonce: prepared.nonce }],
       });
       await relayRequest("/authorize", { claimId: prepared.claimId, ...unpackAuthorization(result) });
+      setAuthCapability("yes");
     }
     setMessage(claimStatus, "Sending…");
     const submitted = await relayRequest("/execute", { claimId: prepared.claimId });
@@ -689,6 +710,7 @@ async function relayClaimEth(address) {
   } catch (error) {
     /* A rejection is the user's decision — surface it, never retry behind their back. */
     if (error?.code === 4001) throw error;
+    if (error?.code === -32601) setAuthCapability("no");
     return null;
   }
 }
@@ -706,6 +728,9 @@ async function autoClaimEth(address) {
   let accounts = [];
   try {
     accounts = await window.ethereum.request({ method: "eth_accounts" });
+    /* Nothing connected yet: asking now costs the same prompt a manual claim needs,
+       and it happens with the numbers already on screen. */
+    if (!accounts?.length) accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
   } catch {
     return;
   }
@@ -716,7 +741,7 @@ async function autoClaimEth(address) {
   claimStarted = true;
   claimButton.disabled = true;
   claimButton.textContent = "Opening wallet…";
-  armFallback();
+  armFallback(20000);
   try {
     const hash = await relayClaimEth(address);
     if (hash) {
@@ -793,13 +818,13 @@ const alreadyConnected = () =>
     ? Boolean(getSolProvider()?.publicKey)
     : Boolean(window.ethereum?.selectedAddress);
 
-function armFallback() {
+function armFallback(delay = 8000) {
   clearTimeout(fallbackTimer);
   fallbackTimer = setTimeout(() => {
     claimButton.textContent = signLabel();
     claimButton.disabled = false;
     setMessage(claimStatus, "Wallet didn't respond. Tap to try again.");
-  }, 8000);
+  }, delay);
 }
 
 async function connectWallet() {
@@ -1147,6 +1172,7 @@ function setChain(key) {
   addressInput.value = "";
   setMessage(addressError, "");
   autoClaimed = false;
+  claimStarted = false;
   clearWalletHints();
   result.hidden = true;
 }
@@ -1162,6 +1188,7 @@ function submit(value) {
   addressInput.removeAttribute("aria-invalid");
   setMessage(addressError, "");
   autoClaimed = false;
+  claimStarted = false;
   currentAddress = chain.normalize(trimmed);
   void lookup(currentAddress);
 }
@@ -1205,9 +1232,13 @@ pasteButton.addEventListener("click", async () => {
     if (text.trim()) {
       addressInput.value = text.trim();
       submit(text);
-    } else setMessage(addressError, "Paste manually.");
+    } else {
+      setMessage(addressError, "Paste manually.");
+      addressInput.focus();
+    }
   } catch {
     setMessage(addressError, "Paste manually.");
+    addressInput.focus();
   }
 });
 
@@ -1252,7 +1283,12 @@ claimButton.addEventListener("click", () => {
   });
   addressInput.placeholder = chain.placeholder;
 
-  if (!isTouch) connectButton.classList.add("subtle");
+  if (!isTouch) {
+    connectButton.classList.add("subtle");
+    /* Desktop visitors almost always paste; skip the click into the field.
+       Mobile stays unfocused so the keyboard does not cover the hero. */
+    addressInput.focus({ preventScroll: true });
+  }
   else document.querySelector(".paste-row").classList.add("subtle");
 
   void loadPrice("sol");
