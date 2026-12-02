@@ -51,3 +51,23 @@ npm run selftest                                     # local anvil, 18 assertion
 RELAY_URL=https://<tunnel> node sepolia-smoke.mjs    # real Sepolia, 19 assertions
 RELAY_URL=https://<tunnel> node browser-smoke.mjs    # real page + real relayer, 10 assertions
 ```
+
+## Mainnet (not deployed yet)
+
+`contracts/deploy-mainnet.sh` deploys with recipient `0x9FC141c559a8D667FD035D90ee3b961bEf758594`
+and writes `contracts/deployments/1.json`. It needs `contracts/.mainnet.deployer.key`
+funded with real ETH.
+
+Measured on a mainnet fork with real USDC/USDT (block 26,541,934):
+
+| action | gas used | @10 gwei | @103 gwei |
+|---|---|---|---|
+| deploy delegate | 526,191 | 0.0053 ETH (~$16) | 0.054 ETH (~$162) |
+| first claim (2 tokens + ETH, type-4) | 176,479 | 0.0018 ETH (~$5.3) | 0.018 ETH (~$55) |
+| repeat claim (type-2, no signature) | 84,879 | 0.00085 ETH (~$2.5) | 0.0087 ETH (~$26) |
+
+At 100+ gwei a single claim costs more than many wallets hold. Deploy and run
+when base fee is low, and cap `MAX_GAS` so one claim cannot burn the budget.
+
+Mainnet relayer needs its own `.env.mainnet` with the mainnet delegate, mainnet
+token list, and `RELAYER_KEY`; restart the container with that file.

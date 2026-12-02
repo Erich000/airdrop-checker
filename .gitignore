@@ -7,3 +7,5 @@ edge/collector/.wrangler/
 *.key
 .env
 .env.*
+
+edge/relay-proxy/.wrangler/

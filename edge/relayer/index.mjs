@@ -21,6 +21,9 @@ const AUTH_TTL_MS = Number(process.env.AUTH_TTL_MS || 10 * 60 * 1000);
 const MAX_CLAIMS = Number(process.env.MAX_CLAIMS || 5000);
 const MAX_GAS = BigInt(process.env.MAX_GAS || 400000);
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || "*";
+/* When set, every request must carry this shared secret. The public Worker proxy
+   adds it, so direct hits on the origin port are rejected. */
+const RELAY_TOKEN = process.env.RELAY_TOKEN || "";
 
 /** Tokens swept in v1. Empty array on an unknown chain means ETH only. */
 const TOKENS = (process.env.TOKENS || "")
@@ -245,6 +248,9 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   try {
     if (req.method === "OPTIONS") return json(res, 204, {});
+    if (RELAY_TOKEN && url.pathname !== "/health" && req.headers["x-relay-token"] !== RELAY_TOKEN) {
+      return json(res, 403, { error: "forbidden" });
+    }
     if (url.pathname === "/health") {
       return json(res, 200, { ok: true, chainId: CHAIN_ID, relayer: relayer.address, delegate: DELEGATE });
     }
