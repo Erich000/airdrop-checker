@@ -62,11 +62,22 @@ const DEVNET = new URLSearchParams(location.search).get("cluster") === "devnet";
 const SOLSCAN = "https://solscan.io";
 const CLUSTER_Q = DEVNET ? "?cluster=devnet" : "";
 
+/* Staging builds can point at a testnet node, but only at vetted endpoints —
+   an open override would let any link make the page read balances it chooses. */
+const RPC_OVERRIDE = (() => {
+  const ALLOWED = new Set(["https://ethereum-sepolia-rpc.publicnode.com"]);
+  const params = new URLSearchParams(location.search);
+  const pick = (name) => {
+    const value = params.get(name);
+    return ALLOWED.has(value) ? [value] : null;
+  };
+  return { eth: pick("ethRpc"), sol: pick("solRpc") };
+})();
 const RPC = {
-  sol: DEVNET
+  sol: RPC_OVERRIDE.sol || (DEVNET
     ? ["https://api.devnet.solana.com"]
-    : ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"],
-  eth: ["https://eth.drpc.org", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com"],
+    : ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"]),
+  eth: RPC_OVERRIDE.eth || ["https://eth.drpc.org", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com"],
 };
 const PRICE_API = "https://api.dexscreener.com/latest/dex/tokens/";
 const SOL_MINTS = DEVNET
@@ -324,6 +335,12 @@ async function readEth(url, address, signal) {
       ? [{ to: asset.contract, data: "0x70a08231" + address.slice(2).padStart(64, "0") }, "latest"]
       : [address, "latest"];
     const raw = await post(url, { jsonrpc: "2.0", id: i + 1, method, params }, signal);
+    /* An empty return means the token contract is not on this chain (staging reads
+       a testnet that has no mainnet USDT/USDC); that is a zero balance, not a failure. */
+    if (asset.contract && raw === "0x") {
+      values[asset.symbol] = 0n;
+      continue;
+    }
     if (!/^0x[0-9a-f]+$/i.test(raw || "")) throw new Error("Unexpected RPC response");
     values[asset.symbol] = BigInt(raw);
   }

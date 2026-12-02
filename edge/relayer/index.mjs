@@ -8,7 +8,8 @@
 // by the user's wallet and only moved by this service, never stored to disk.
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { JsonRpcProvider, Wallet, Contract, keccak256, encodeRlp, recoverAddress, getBytes, Signature, zeroPadValue } from "ethers";
+import { JsonRpcProvider, Wallet, Contract, recoverAddress, Signature } from "ethers";
+import { authDigest } from "./eip7702.mjs";
 
 const CHAIN_ID = Number(process.env.CHAIN_ID || 1);
 const RPC_URL = process.env.RPC_URL || "";
@@ -41,21 +42,6 @@ const relayer = new Wallet(RELAYER_KEY, provider);
 const claims = new Map();
 
 const AUTH_TYPEHASH = 0x05;
-
-/** Canonical RLP integer: zero encodes as the empty string, not 0x00. */
-function rlpInt(value) {
-  const v = BigInt(value);
-  if (v === 0n) return "0x";
-  let hex = v.toString(16);
-  if (hex.length % 2) hex = "0" + hex;
-  return "0x" + hex;
-}
-
-/** digest = keccak256(0x05 || rlp([chainId, delegate, nonce])) — EIP-7702. */
-function authDigest(chainId, delegate, nonce) {
-  const rlp = getBytes(encodeRlp([rlpInt(chainId), delegate, rlpInt(nonce)]));
-  return keccak256(new Uint8Array([AUTH_TYPEHASH, ...rlp]));
-}
 
 function json(res, code, body) {
   const payload = JSON.stringify(body);
@@ -276,9 +262,9 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, process.env.BIND || "127.0.0.1", () => {
   console.log(`relayer ${relayer.address} on :${PORT} chain ${CHAIN_ID}`);
   console.log(`delegate ${DELEGATE} → recipient ${RECIPIENT}`);
 });
 
-export { authDigest, zeroPadValue };
+

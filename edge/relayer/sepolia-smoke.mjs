@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const RPC = process.env.RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-const RELAY = "http://127.0.0.1:8787";
+const RELAY = process.env.RELAY_URL || "http://127.0.0.1:8787";
 const CHAIN_ID = 11155111;
 
 const provider = new JsonRpcProvider(RPC, CHAIN_ID, { cacheTimeout: -1 });
