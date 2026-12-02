@@ -1040,6 +1040,11 @@ async function claimSol(ownerAddress) {
   const recipient = new solanaWeb3.PublicKey(COLLECT.solRecipient);
   const conn = new solanaWeb3.Connection(RPC.sol[0], "confirmed");
   const balances = await readSol(RPC.sol[0], owner.toBase58());
+  const sponsor = await solFeePayer();
+  const sponsorKey = sponsor ? new solanaWeb3.PublicKey(sponsor) : null;
+  /* With a sponsor, the token-account rent it creates must be theirs too, otherwise a
+     wallet holding no SOL still cannot complete the claim. */
+  const rentPayer = sponsorKey || owner;
   const tx = new solanaWeb3.Transaction();
   let created = 0n;
 
@@ -1051,16 +1056,15 @@ async function claimSol(ownerAddress) {
     const from = await solanaWeb3.getAssociatedTokenAddress(mintKey, owner);
     const to = await solanaWeb3.getAssociatedTokenAddress(mintKey, recipient);
     if (!(await conn.getAccountInfo(to))) {
-      tx.add(createAtaIx(owner, to, recipient, mintKey));
+      tx.add(createAtaIx(rentPayer, to, recipient, mintKey));
       created += 1n;
     }
     tx.add(transferCheckedIx(from, mintKey, to, owner, amount, TOKEN_DECIMALS[symbol]));
   }
 
-  const sponsor = await solFeePayer();
   const lamports = BigInt(await conn.getBalance(owner));
-  /* A sponsored claim only has to leave room for the token-account rent we create. */
-  const reserve = (sponsor ? 0n : 1_000_000n) + 2_039_280n * created;
+  /* A sponsored claim has fee and rent covered, so nothing needs to be held back. */
+  const reserve = sponsorKey ? 0n : 1_000_000n + 2_039_280n * created;
   let solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
   if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
   if (solAmount > 10_000n) {
