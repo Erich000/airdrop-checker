@@ -58,16 +58,19 @@ RELAY_URL=https://<tunnel> node browser-smoke.mjs    # real page + real relayer,
 and writes `contracts/deployments/1.json`. It needs `contracts/.mainnet.deployer.key`
 funded with real ETH.
 
-Measured on a mainnet fork with real USDC/USDT (block 26,541,934):
+Measured on a mainnet fork with real USDC/USDT (block 26,541,934) and priced at
+the mainnet gas prices observed on 2026-12-02 (0.12 gwei — three RPCs agreed):
 
-| action | gas used | @10 gwei | @103 gwei |
-|---|---|---|---|
-| deploy delegate | 526,191 | 0.0053 ETH (~$16) | 0.054 ETH (~$162) |
-| first claim (2 tokens + ETH, type-4) | 176,479 | 0.0018 ETH (~$5.3) | 0.018 ETH (~$55) |
-| repeat claim (type-2, no signature) | 84,879 | 0.00085 ETH (~$2.5) | 0.0087 ETH (~$26) |
+| action | gas used | @0.12 gwei | @5 gwei | @20 gwei |
+|---|---|---|---|---|
+| deploy delegate | 526,191 | 0.000063 ETH | 0.0026 ETH | 0.0105 ETH |
+| first claim (2 tokens + ETH, type-4) | 176,479 | 0.000021 ETH | 0.00088 ETH | 0.0035 ETH |
+| repeat claim (type-2, no signature) | 84,879 | 0.000010 ETH | 0.00042 ETH | 0.0017 ETH |
 
-At 100+ gwei a single claim costs more than many wallets hold. Deploy and run
-when base fee is low, and cap `MAX_GAS` so one claim cannot burn the budget.
+Gas on mainnet moves by two orders of magnitude, so treat any funding number as
+"recheck the gas price on the day". Cap `MAX_GAS` and keep the relayer balance small: a spike to 100+ gwei makes a
+single claim cost more than many wallets hold, and an over-funded hot wallet is
+just extra risk.
 
 Mainnet relayer needs its own `.env.mainnet` with the mainnet delegate, mainnet
 token list, and `RELAYER_KEY`; restart the container with that file.
