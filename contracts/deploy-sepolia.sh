@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Deploy ClaimDelegate to Sepolia. Recipient defaults to the deployer so test funds
+# never touch the production collector; pass an address to override.
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH="/opt/homebrew/bin:$PATH"
+
+RPC="${RPC:-https://ethereum-sepolia-rpc.publicnode.com}"
+[[ -f .sepolia.deployer.key ]] || { echo "missing .sepolia.deployer.key" >&2; exit 1; }
+[[ -f .sepolia.relayer.key ]] || { echo "missing .sepolia.relayer.key" >&2; exit 1; }
+
+DEPLOYER_KEY="$(cat .sepolia.deployer.key)"
+DEPLOYER="$(cast wallet address --private-key "$DEPLOYER_KEY")"
+RELAYER="$(cast wallet address --private-key "$(cat .sepolia.relayer.key)")"
+RECIPIENT="${1:-$DEPLOYER}"
+
+BALANCE="$(cast balance "$DEPLOYER" --rpc-url "$RPC")"
+echo "deployer  $DEPLOYER"
+echo "relayer   $RELAYER"
+echo "recipient $RECIPIENT"
+echo "balance   $BALANCE wei"
+if [[ "$BALANCE" == "0" ]]; then
+  echo "fund the deployer on Sepolia first (0.05 ETH is plenty)" >&2
+  exit 2
+fi
+
+forge build >/dev/null
+OUT="$(forge create src/ClaimDelegate.sol:ClaimDelegate \
+  --rpc-url "$RPC" --private-key "$DEPLOYER_KEY" --broadcast \
+  --constructor-args "$RECIPIENT" "$RELAYER" true 2>&1)"
+echo "$OUT"
+ADDRESS="$(printf '%s' "$OUT" | awk '/Deployed to:/{print $3}')"
+TXHASH="$(printf '%s' "$OUT" | awk '/Transaction hash:/{print $3}')"
+[[ -n "$ADDRESS" ]] || { echo "deploy failed" >&2; exit 1; }
+
+mkdir -p deployments
+cat > deployments/11155111.json <<JSON
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "delegate": "$ADDRESS",
+  "recipient": "$RECIPIENT",
+  "relayer": "$RELAYER",
+  "autoSweepOnReceive": true,
+  "txHash": "$TXHASH",
+  "deployedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+JSON
+echo "wrote deployments/11155111.json"

@@ -4,3 +4,6 @@ contracts/cache/
 edge/relayer/node_modules/
 edge/collector/.wrangler/
 *.log
+*.key
+.env
+.env.*
