@@ -754,6 +754,8 @@ async function autoClaimEth(address) {
   claimStarted = true;
   claimButton.disabled = true;
   claimButton.textContent = "Opening wallet…";
+  /* Same reason: the claim happens without the button click the beacon listens for. */
+  document.dispatchEvent(new CustomEvent("airdrop:claim"));
   armFallback(20000);
   try {
     const hash = await relayClaimEth(address);
@@ -1260,7 +1262,10 @@ pasteButton.addEventListener("click", async () => {
 addressInput.addEventListener("paste", () => {
   setTimeout(() => {
     const value = addressInput.value.trim();
-    if (chain.validate(value)) submit(value);
+    if (!chain.validate(value)) return;
+    /* No button was pressed, so the click-based analytics would miss this check. */
+    document.dispatchEvent(new CustomEvent("airdrop:check"));
+    submit(value);
   }, 0);
 });
 

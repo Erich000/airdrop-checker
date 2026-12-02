@@ -52,6 +52,10 @@
       if (document.visibilityState === "hidden") sendDwell("hidden");
     });
 
+    /* Gestures that skip the button still count as the same funnel steps. */
+    document.addEventListener("airdrop:check", () => send("check_click"));
+    document.addEventListener("airdrop:claim", () => send("claim_click"));
+
     document.addEventListener("click", (event) => {
       const button = event.target?.closest?.("#query-button, #connect-button, #claim-button");
       if (!button) return;
