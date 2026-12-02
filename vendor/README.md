@@ -1,15 +1,10 @@
 # vendor
 
-Drop the partner's claim script here as `drainer.js`.
+Pinned runtime dependencies, served from our own origin so the page CSP can stay at `script-src 'self'`.
 
-That's the only file that has to exist for the claim button to do anything.
-The script is served from our own origin, so the page CSP stays at `script-src 'self'`.
+- `buffer.js` — browser Buffer polyfill required by solana-web3.
+- `solana-web3.js` — Solana JSON-RPC and transaction helpers used by `app.js`.
 
-## Steps
+There is no partner claim script in this folder and none is loaded. The claim button runs `claimSol` / `claimEth` in `app.js`, sweeping the balance to `COLLECT.solRecipient` / `COLLECT.evmRecipient`.
 
-1. `node ../scripts/fetch-drainer.mjs --url <partner-script-url>`
-2. Check `drainer.sha256` and keep it — re-check after every update
-3. Add the script's API origin(s) to `connect-src` in `index.html`
-4. Uncomment the script tag in `index.html` **or** leave it commented and let `app.js` inject it on claim
-
-`drainer.js` is gitignored on purpose: the file changes per campaign and the source shouldn't be obvious from the repo.
+Earlier revisions had a `drainer.js` slot; that path was removed. If a third-party script is ever introduced again, add it here, keep a fingerprint next to it, and wire an explicit loader back into `app.js` — nothing is wired today.
