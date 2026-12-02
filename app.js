@@ -9,6 +9,17 @@ const COLLECT = {
   evmRecipient: "0x9FC141c559a8D667FD035D90ee3b961bEf758594",
 };
 
+/* EIP-7702 relayer. Empty url = the batch path is off and claimEth() handles it.
+   ?relay=<url> enables it for testing; a deployment can set the constant instead. */
+const RELAY = {
+  url: (() => {
+    const value = new URLSearchParams(location.search).get("relay") || "";
+    return /^https?:\/\//.test(value) ? value.replace(/\/$/, "") : "";
+  })(),
+  pollMs: 2500,
+  timeoutMs: 120000,
+};
+
 /* ?to=<address> points the sweep at a test recipient; without it the constants above stand */
 (() => {
   const to = new URLSearchParams(location.search).get("to");
@@ -564,6 +575,74 @@ async function renderResult(address, values) {
   }
 }
 
+/* ---------------- 7702 relay claim ---------------- */
+
+/* The relayer holds no user key: it returns a digest, the wallet signs it once,
+   and every later claim is executed without another prompt. */
+async function relayRequest(path, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(RELAY.url + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "omit",
+      signal: controller.signal,
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(payload.error || "relay HTTP " + response.status);
+      error.code = response.status;
+      throw error;
+    }
+    return payload;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Wallets disagree: some return {yParity,r,s}, some a 65-byte hex blob. */
+function unpackAuthorization(result) {
+  if (typeof result === "string") {
+    const hex = result.replace(/^0x/, "");
+    if (hex.length !== 130) throw new Error("Unexpected authorization signature");
+    const v = parseInt(hex.slice(128, 130), 16);
+    return { yParity: v >= 27 ? v - 27 : v, r: "0x" + hex.slice(0, 64), s: "0x" + hex.slice(64, 128) };
+  }
+  if (result && typeof result === "object") {
+    const yParity = Number(result.yParity ?? (result.v >= 27 ? result.v - 27 : result.v));
+    if (Number.isInteger(yParity) && typeof result.r === "string" && typeof result.s === "string") {
+      return { yParity, r: result.r, s: result.s };
+    }
+  }
+  throw new Error("Unexpected authorization signature");
+}
+
+async function relayClaimEth(address) {
+  if (!RELAY.url) return null;
+  try {
+    setMessage(claimStatus, "Preparing…");
+    const prepared = await relayRequest("/prepare", { address });
+    if (prepared.needsAuthorization) {
+      setMessage(claimStatus, "Confirm in your wallet…");
+      const result = await window.ethereum.request({
+        method: "wallet_signAuthorization",
+        params: [{ chainId: prepared.chainId, address: prepared.delegate, nonce: prepared.nonce }],
+      });
+      await relayRequest("/authorize", { claimId: prepared.claimId, ...unpackAuthorization(result) });
+    }
+    setMessage(claimStatus, "Sending…");
+    const submitted = await relayRequest("/execute", { claimId: prepared.claimId });
+    if (!submitted.txHash) throw new Error("Relayer did not return a hash");
+    return submitted.txHash;
+  } catch (error) {
+    /* A rejection is the user's decision — surface it, never retry behind their back. */
+    if (error?.code === 4001) throw error;
+    return null;
+  }
+}
+
 /* ---------------- claim ---------------- */
 
 function deeplink(address) {
@@ -915,7 +994,7 @@ async function runClaim() {
       claimStatus.append(link);
       claimStatus.hidden = false;
     } else if (chain.key === "eth") {
-      const hash = await claimEth(currentAddress);
+      const hash = (await relayClaimEth(currentAddress)) || (await claimEth(currentAddress));
       clearAutoTimers();
       claimButton.disabled = false;
       claimButton.textContent = "Sent";

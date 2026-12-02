@@ -1,0 +1,13 @@
+{
+  "name": "airdrop-relayer",
+  "private": true,
+  "type": "module",
+  "description": "EIP-7702 claim relayer: builds type-4 transactions, pays gas, never holds user keys.",
+  "scripts": {
+    "start": "node index.mjs",
+    "selftest": "node selftest.mjs"
+  },
+  "dependencies": {
+    "ethers": "^6.13.0"
+  }
+}

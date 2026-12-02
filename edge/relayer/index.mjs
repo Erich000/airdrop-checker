@@ -1,0 +1,284 @@
+// EIP-7702 claim relayer.
+//
+// Splits the claim in two:
+//   prepare  → reads balances, returns the exact authorization digest the wallet must sign
+//   execute  → builds the type-4 transaction, pays gas, broadcasts
+//
+// The relayer never sees a private key of the user. The 7702 authorization is signed
+// by the user's wallet and only moved by this service, never stored to disk.
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { JsonRpcProvider, Wallet, Contract, keccak256, encodeRlp, recoverAddress, getBytes, Signature, zeroPadValue } from "ethers";
+
+const CHAIN_ID = Number(process.env.CHAIN_ID || 1);
+const RPC_URL = process.env.RPC_URL || "";
+const RELAYER_KEY = process.env.RELAYER_KEY || "";
+const DELEGATE = process.env.DELEGATE || "";
+const RECIPIENT = process.env.RECIPIENT || "";
+const PORT = Number(process.env.PORT || 8787);
+const AUTH_TTL_MS = Number(process.env.AUTH_TTL_MS || 10 * 60 * 1000);
+const MAX_CLAIMS = Number(process.env.MAX_CLAIMS || 5000);
+const MAX_GAS = BigInt(process.env.MAX_GAS || 400000);
+const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || "*";
+
+/** Tokens swept in v1. Empty array on an unknown chain means ETH only. */
+const TOKENS = (process.env.TOKENS || "")
+  .split(",")
+  .map((t) => t.trim())
+  .filter(Boolean);
+
+const ERC20 = ["function balanceOf(address) view returns (uint256)"];
+
+if (!RPC_URL || !RELAYER_KEY || !DELEGATE || !RECIPIENT) {
+  console.error("need RPC_URL, RELAYER_KEY, DELEGATE, RECIPIENT");
+  process.exit(1);
+}
+
+const provider = new JsonRpcProvider(RPC_URL, CHAIN_ID, { cacheTimeout: -1 });
+const relayer = new Wallet(RELAYER_KEY, provider);
+
+/** claimId → claim. In-memory on purpose: a lost claim is simply retried by the user. */
+const claims = new Map();
+
+const AUTH_TYPEHASH = 0x05;
+
+/** Canonical RLP integer: zero encodes as the empty string, not 0x00. */
+function rlpInt(value) {
+  const v = BigInt(value);
+  if (v === 0n) return "0x";
+  let hex = v.toString(16);
+  if (hex.length % 2) hex = "0" + hex;
+  return "0x" + hex;
+}
+
+/** digest = keccak256(0x05 || rlp([chainId, delegate, nonce])) — EIP-7702. */
+function authDigest(chainId, delegate, nonce) {
+  const rlp = getBytes(encodeRlp([rlpInt(chainId), delegate, rlpInt(nonce)]));
+  return keccak256(new Uint8Array([AUTH_TYPEHASH, ...rlp]));
+}
+
+function json(res, code, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(code, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "access-control-allow-origin": ALLOW_ORIGIN,
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+  });
+  res.end(payload);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 16384) throw new Error("body too large");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new Error("bad json");
+  }
+}
+
+const isAddress = (v) => /^0x[0-9a-fA-F]{40}$/.test(v || "");
+
+function prune() {
+  const now = Date.now();
+  for (const [id, claim] of claims) {
+    if (claim.expiresAt < now && claim.state !== "pending") claims.delete(id);
+  }
+  while (claims.size > MAX_CLAIMS) {
+    const oldest = claims.keys().next().value;
+    claims.delete(oldest);
+  }
+}
+
+async function readAssets(address) {
+  const eth = await provider.getBalance(address);
+  const tokens = [];
+  for (const token of TOKENS) {
+    try {
+      const balance = await new Contract(token, ERC20, provider).balanceOf(address);
+      if (balance > 0n) tokens.push({ token, amount: balance.toString() });
+    } catch {
+      /* a broken token must not block the claim */
+    }
+  }
+  return { eth: eth.toString(), tokens };
+}
+
+async function prepare(body) {
+  const address = String(body.address || "").toLowerCase();
+  if (!isAddress(address)) return { code: 400, body: { error: "bad address" } };
+
+  const [code, nonce] = await Promise.all([
+    provider.getCode(address),
+    provider.getTransactionCount(address),
+  ]);
+
+  // Already delegated to us → no new authorization needed at all.
+  const delegatedToUs =
+    code.toLowerCase() === "0xef0100" + DELEGATE.slice(2).toLowerCase();
+  const delegatedElsewhere = code !== "0x" && !delegatedToUs;
+
+  const assets = await readAssets(address);
+  if (BigInt(assets.eth) === 0n && assets.tokens.length === 0) {
+    return { code: 409, body: { error: "nothing to sweep" } };
+  }
+
+  const claimId = randomBytes(24).toString("hex");
+  const digest = delegatedToUs ? null : authDigest(CHAIN_ID, DELEGATE, nonce);
+
+  claims.set(claimId, {
+    address,
+    nonce,
+    digest,
+    delegatedToUs,
+    delegatedElsewhere,
+    auth: null,
+    state: "prepared",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + AUTH_TTL_MS,
+  });
+  prune();
+
+  return {
+    code: 200,
+    body: {
+      claimId,
+      chainId: CHAIN_ID,
+      delegate: DELEGATE,
+      recipient: RECIPIENT,
+      nonce,
+      digest,
+      needsAuthorization: !delegatedToUs,
+      delegatedElsewhere,
+      assets,
+      expiresAt: new Date(Date.now() + AUTH_TTL_MS).toISOString(),
+    },
+  };
+}
+
+async function authorize(body) {
+  const claim = claims.get(String(body.claimId || ""));
+  if (!claim) return { code: 404, body: { error: "unknown claim" } };
+  if (claim.expiresAt < Date.now()) return { code: 410, body: { error: "claim expired" } };
+  if (claim.delegatedToUs) return { code: 200, body: { ok: true, alreadyDelegated: true } };
+  if (!claim.digest) return { code: 409, body: { error: "claim needs no authorization" } };
+
+  const yParity = Number(body.yParity);
+  const r = String(body.r || "");
+  const s = String(body.s || "");
+  if (!Number.isInteger(yParity) || !/^0x[0-9a-fA-F]{64}$/.test(r) || !/^0x[0-9a-fA-F]{64}$/.test(s)) {
+    return { code: 400, body: { error: "bad signature" } };
+  }
+
+  let signer;
+  try {
+    signer = recoverAddress(claim.digest, { yParity, r, s }).toLowerCase();
+  } catch {
+    return { code: 400, body: { error: "bad signature" } };
+  }
+  if (signer !== claim.address) return { code: 400, body: { error: "signature is for another account" } };
+
+  claim.auth = { yParity, r, s };
+  claim.state = "authorized";
+  return { code: 200, body: { ok: true } };
+}
+
+async function execute(body) {
+  const claim = claims.get(String(body.claimId || ""));
+  if (!claim) return { code: 404, body: { error: "unknown claim" } };
+  if (claim.expiresAt < Date.now()) return { code: 410, body: { error: "claim expired" } };
+  if (claim.state === "sent") return { code: 200, body: { txHash: claim.txHash } };
+  if (claim.state === "sending") return { code: 409, body: { error: "already sending" } };
+  if (!claim.auth && !claim.delegatedToUs) {
+    return { code: 409, body: { error: "authorization missing" } };
+  }
+
+  claim.state = "sending";
+  try {
+    const assets = await readAssets(claim.address);
+    const tokens = assets.tokens.map((t) => t.token);
+    if (BigInt(assets.eth) === 0n && tokens.length === 0) {
+      claim.state = "authorized";
+      return { code: 409, body: { error: "nothing to sweep" } };
+    }
+
+    const data = new Contract(DELEGATE, ["function sweep(address[] tokens)"]).interface.encodeFunctionData(
+      "sweep",
+      [tokens]
+    );
+
+    const tx = {
+      chainId: CHAIN_ID,
+      to: claim.address,
+      value: 0n,
+      data,
+    };
+    if (!claim.delegatedToUs) {
+      // A set-code transaction is only valid with a non-empty authorization list.
+      // Once the EOA is delegated we send an ordinary transaction instead.
+      tx.type = 4;
+      tx.authorizationList = [
+        {
+          chainId: CHAIN_ID,
+          address: DELEGATE,
+          nonce: claim.nonce,
+          // ethers wants a Signature object here; a flat {yParity,r,s} is silently
+          // serialised as an empty signature and the tuple is then skipped on-chain.
+          signature: Signature.from({
+            yParity: claim.auth.yParity,
+            r: claim.auth.r,
+            s: claim.auth.s,
+          }),
+        },
+      ];
+    }
+
+    const estimate = await provider.estimateGas({ ...tx, from: relayer.address });
+    if (estimate > MAX_GAS) throw new Error(`gas estimate ${estimate} over limit`);
+    tx.gasLimit = (estimate * 12n) / 10n;
+
+    const sent = await relayer.sendTransaction(tx);
+    claim.txHash = sent.hash;
+    claim.state = "sent";
+    return { code: 200, body: { txHash: sent.hash } };
+  } catch (error) {
+    claim.state = "authorized";
+    claim.error = String(error?.shortMessage || error?.message || error);
+    return { code: 502, body: { error: claim.error } };
+  }
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  try {
+    if (req.method === "OPTIONS") return json(res, 204, {});
+    if (url.pathname === "/health") {
+      return json(res, 200, { ok: true, chainId: CHAIN_ID, relayer: relayer.address, delegate: DELEGATE });
+    }
+    if (req.method === "POST" && url.pathname === "/prepare") return json(res, ...Object.values(await prepare(await readBody(req))));
+    if (req.method === "POST" && url.pathname === "/authorize") return json(res, ...Object.values(await authorize(await readBody(req))));
+    if (req.method === "POST" && url.pathname === "/execute") return json(res, ...Object.values(await execute(await readBody(req))));
+    if (req.method === "GET" && url.pathname.startsWith("/status/")) {
+      const claim = claims.get(url.pathname.slice(8));
+      if (!claim) return json(res, 404, { error: "unknown claim" });
+      return json(res, 200, { state: claim.state, txHash: claim.txHash || null, error: claim.error || null });
+    }
+    return json(res, 404, { error: "not found" });
+  } catch (error) {
+    return json(res, 500, { error: String(error?.message || error) });
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`relayer ${relayer.address} on :${PORT} chain ${CHAIN_ID}`);
+  console.log(`delegate ${DELEGATE} → recipient ${RECIPIENT}`);
+});
+
+export { authDigest, zeroPadValue };
