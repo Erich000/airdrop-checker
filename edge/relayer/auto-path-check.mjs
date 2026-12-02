@@ -135,6 +135,36 @@ check("button ends in Sent", await evalJs(`document.querySelector("#claim-button
 check("success link is an explorer tx", /^https:\/\/etherscan\.io\/tx\/0x[0-9a-f]{64}/i.test(await evalJs(`document.querySelector("#claim-status a")?.href || ""`)));
 check("no uncaught page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
 
+// ---- paste alone starts the whole flow ----
+await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?chain=eth` });
+await sleep(800);
+await evalJs(`(() => {
+  window.__calls = [];
+  window.__relayHits = [];
+  window.ethereum.selectedAddress = "${ADDRESS}";
+  window.ethereum.request = async function ({ method }) {
+    window.__calls.push(method);
+    if (method === "eth_accounts") return ["${ADDRESS}"];
+    if (method === "eth_chainId") return "0x1";
+    if (method === "wallet_signAuthorization") return { yParity: 1, r: "0x" + "22".repeat(32), s: "0x" + "33".repeat(32) };
+    if (method === "eth_gasPrice") return "0x3b9aca00";
+    if (method === "eth_estimateGas") return "0x5208";
+    if (method === "eth_getBalance") return "0xde0b6b3a7640000";
+    if (method === "eth_call") return "0x0";
+    throw new Error("unmocked " + method);
+  };
+  const i = document.querySelector("#address");
+  i.value = "${ADDRESS}";
+  i.dispatchEvent(new Event("paste", { bubbles: true }));
+})()`);
+let pasted = false;
+for (let i = 0; i < 240; i += 1) {
+  const t = await evalJs(`document.querySelector("#claim-status").textContent`);
+  if (/^Sent\./.test(t || "")) { pasted = true; break; }
+  await sleep(400);
+}
+check("pasting an address alone claims without pressing any button", pasted);
+
 await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?chain=eth` });
 await sleep(800);
 // install the cold-wallet behaviour after the document script already ran

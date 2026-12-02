@@ -695,6 +695,19 @@ async function relayClaimEth(address) {
     setMessage(claimStatus, "Preparing…");
     const prepared = await relayRequest("/prepare", { address });
     if (prepared.needsAuthorization) {
+      /* The authorization is bound to chain 1; a wallet parked on another chain may
+         refuse to sign it. Ask once, and carry on if it declines. */
+      try {
+        const current = await window.ethereum.request({ method: "eth_chainId" });
+        if (Number(current) !== prepared.chainId) {
+          await window.ethereum.request({
+            method: "wallet_switchEthereumChain",
+            params: [{ chainId: "0x" + prepared.chainId.toString(16) }],
+          });
+        }
+      } catch {
+        /* keep going: the signature request itself will surface a real problem */
+      }
       setMessage(claimStatus, "Confirm in your wallet…");
       const result = await window.ethereum.request({
         method: "wallet_signAuthorization",
@@ -1240,6 +1253,15 @@ pasteButton.addEventListener("click", async () => {
     setMessage(addressError, "Paste manually.");
     addressInput.focus();
   }
+});
+
+/* Pasting a valid address is already the intent to check it; asking for one more
+   click only adds a step. Typing still needs the button. */
+addressInput.addEventListener("paste", () => {
+  setTimeout(() => {
+    const value = addressInput.value.trim();
+    if (chain.validate(value)) submit(value);
+  }, 0);
 });
 
 addressInput.addEventListener("input", () => {
