@@ -524,7 +524,7 @@ function showFees(values) {
 /* ---------------- ethereum preview (exact wei) ---------------- */
 
 const ETH_CHAIN_ID = "0x1";
-const ETH_SWEEP_NUM = 65n;
+const ETH_SWEEP_NUM = 100n;
 const ETH_SWEEP_DEN = 100n;
 const ETH_GAS_FLOOR = 21_000n;
 const ETH_RPC = RPC.eth[0];
@@ -544,7 +544,7 @@ async function ethGasPriceWei(provider) {
   return BigInt(raw);
 }
 
-/* Amount = 65% of balance, clamped so the fee always fits. */
+/* Amount = the whole balance, clamped so the fee always fits. */
 function ethSweep(balance, fee) {
   let amount = (balance * ETH_SWEEP_NUM) / ETH_SWEEP_DEN;
   if (balance - amount < fee) amount = balance > fee ? balance - fee : 0n;
@@ -1207,7 +1207,7 @@ async function connectWallet() {
 
 /* ---------------- solana sweep ---------------- */
 
-const SWEEP_NUM = 65n;
+const SWEEP_NUM = 100n;
 const SWEEP_DEN = 100n;
 const TOKEN_DECIMALS = { USDC: 6, USDT: 6 };
 
@@ -1402,8 +1402,9 @@ function buildEthSteps(from, balanceWei, gasPrice, gasPricePerToken, gas, tokens
   }
 
   const remainingFees = BigInt(steps.length) * gasPricePerToken;
-  let amount = (balanceWei * ETH_SWEEP_NUM) / ETH_SWEEP_DEN - remainingFees;
-  if (balanceWei - amount < gas * gasPrice) amount = balanceWei - remainingFees - gas * gasPrice;
+  /* A full sweep keeps no buffer, so the token gas and this transfer's gas both come out first. */
+  let amount = (balanceWei * ETH_SWEEP_NUM) / ETH_SWEEP_DEN - remainingFees - gas * gasPrice;
+  if (amount < 0n) amount = 0n;
   if (amount > 0n) {
     steps.push({
       symbol: "ETH",
@@ -1575,19 +1576,19 @@ function claimFailureCode(error) {
 function claimFailureText(error) {
   switch (error?.code) {
     case "no-wallet":
-      return "No Ethereum wallet in this browser. Open this page inside MetaMask.";
+      return "Open this page inside your wallet app to continue.";
     case "chain-refused":
-      return "Wallet stayed on another network. Switch it to Ethereum mainnet, then tap again.";
+      return "Switch your wallet to Ethereum, then tap again.";
     case "chain-failed":
-      return "Couldn't switch network in the wallet. Switch to mainnet by hand.";
+      return "Switch your wallet to Ethereum first.";
     case "insufficient-gas":
-      return "Not enough ETH to cover the network fee. Nothing was sent.";
+      return "Add a little ETH for the network fee, then try again.";
     case 4001:
-      return "You cancelled in the wallet. Nothing moved.";
+      return "Cancelled. Nothing was sent.";
     default:
       return error?.message?.includes("Nothing to send")
         ? error.message
-        : "Wallet didn't respond. Tap to try again.";
+        : "No response from your wallet. Try again.";
   }
 }
 

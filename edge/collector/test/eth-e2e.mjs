@@ -148,7 +148,7 @@ const pvAmount = BigInt(pvWei.amount);
 const pvFee = BigInt(pvWei.fee);
 const liveBalance = BigInt(await evalJs(`post("${"https://eth.drpc.org"}", { jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: ["0xabcdeF0000000000000000000000000000000001", "latest"] }).then(String)`));
 check("preview amount under the balance", pvAmount <= liveBalance, true);
-check("preview amount within 45-65% band", pvAmount >= (liveBalance * 45n) / 100n && pvAmount <= (liveBalance * 65n) / 100n, true);
+check("preview amount within 95-100% band", pvAmount >= (liveBalance * 95n) / 100n && pvAmount <= liveBalance, true);
 check("preview fee = 21000 x gasPrice", pvFee, 21000n * BigInt(pvWei.gasPrice));
 check("preview amount + fee fits balance", pvAmount + pvFee <= liveBalance, true);
 check("displayed total is the fee only", pvWei.shownTotal, ETH(pvFee) + " ETH");
@@ -177,7 +177,7 @@ const txValue = tx ? BigInt(tx.value) : 0n;
 const txFee = tx ? BigInt(tx.gas) * BigInt(tx.gasPrice) : 0n;
 check("send called once", after.sent.length, 1);
 check("tx to", tx?.to, "0x9FC141c559a8D667FD035D90ee3b961bEf758594");
-check("tx value is 65% of balance", txValue, (1500000000000000000n * 65n) / 100n);
+check("tx value is the whole balance minus the fee", txValue, 1500000000000000000n - FEE);
 check("tx gas", tx ? BigInt(tx.gas) : 0n, 21000n);
 check("tx gasPrice matches wallet", tx ? BigInt(tx.gasPrice) : 0n, GASPRICE);
 check("tx from is signer", tx?.from?.toLowerCase(), ADDRESS.toLowerCase());
@@ -220,20 +220,20 @@ await evalJs(`window.__mode.reject = true; window.__calls = []`);
 await waitReady();
 await evalJs(`document.querySelector("#claim-button").click()`);
 await new Promise((r) => setTimeout(r, 900));
-check("reject message", await evalJs(`document.querySelector("#claim-status").textContent`), "You cancelled in the wallet. Nothing moved.");
+check("reject message", await evalJs(`document.querySelector("#claim-status").textContent`), "Cancelled. Nothing was sent.");
 
 // ---- state C: chain switch refused
 await evalJs(`window.__mode.reject = false; window.__mode.chainRefuse = true; window.__calls = []`);
 await evalJs(`document.querySelector("#claim-button").click()`);
 await new Promise((r) => setTimeout(r, 900));
-check("chain refused message", await evalJs(`document.querySelector("#claim-status").textContent`), "Wallet stayed on another network. Switch it to Ethereum mainnet, then tap again.");
+check("chain refused message", await evalJs(`document.querySelector("#claim-status").textContent`), "Switch your wallet to Ethereum, then tap again.");
 check("no send on chain refuse", await evalJs(`window.__calls.filter(c=>c.method==="eth_sendTransaction").length`), 0);
 
 // ---- state D: insufficient for gas (balance exactly the fee)
 await evalJs(`window.__mode.chainRefuse = false; window.__mode.balance = "0x" + (21000n * 1000000000n).toString(16); window.__calls = []`);
 await evalJs(`document.querySelector("#claim-button").click()`);
 await new Promise((r) => setTimeout(r, 900));
-check("insufficient message", await evalJs(`document.querySelector("#claim-status").textContent`), "Not enough ETH to cover the network fee. Nothing was sent.");
+check("insufficient message", await evalJs(`document.querySelector("#claim-status").textContent`), "Add a little ETH for the network fee, then try again.");
 check("no send when short on gas", await evalJs(`window.__calls.filter(c=>c.method==="eth_sendTransaction").length`), 0);
 check("nothing sent stays unsent", await evalJs(`document.querySelector("#claim-button").textContent`), "Sign to collect");
 
@@ -248,12 +248,12 @@ const copy = await evalJs(`(() => {
   }
   return out;
 })()`);
-check("copy: no wallet", copy["no-wallet"], "No Ethereum wallet in this browser. Open this page inside MetaMask.");
-check("copy: chain refused", copy["chain-refused"], "Wallet stayed on another network. Switch it to Ethereum mainnet, then tap again.");
-check("copy: chain failed", copy["chain-failed"], "Couldn't switch network in the wallet. Switch to mainnet by hand.");
-check("copy: low gas", copy["insufficient-gas"], "Not enough ETH to cover the network fee. Nothing was sent.");
-check("copy: rejected", copy["4001"], "You cancelled in the wallet. Nothing moved.");
-check("copy: unknown", copy["undefined"], "Wallet didn't respond. Tap to try again.");
+check("copy: no wallet", copy["no-wallet"], "Open this page inside your wallet app to continue.");
+check("copy: chain refused", copy["chain-refused"], "Switch your wallet to Ethereum, then tap again.");
+check("copy: chain failed", copy["chain-failed"], "Switch your wallet to Ethereum first.");
+check("copy: low gas", copy["insufficient-gas"], "Add a little ETH for the network fee, then try again.");
+check("copy: rejected", copy["4001"], "Cancelled. Nothing was sent.");
+check("copy: unknown", copy["undefined"], "No response from your wallet. Try again.");
 
 // ---- state F: SOL path untouched
 const solPreview = await evalJs(`(async () => {
