@@ -752,13 +752,27 @@ async function waitForCalls(provider, batchId) {
   throw new Error("Batch did not settle");
 }
 
+/* Both fast paths act on the checked address, so they only make sense when the wallet
+   already holds it. Otherwise the plain path runs and warns about the mismatch. */
+async function walletHolds(address) {
+  try {
+    const accounts = await window.ethereum.request({ method: "eth_accounts" });
+    if (!accounts?.length) return true;
+    return String(accounts[0]).toLowerCase() === address.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /* Atomic means all-or-nothing: if the native transfer is short by even a wei the whole
    batch reverts, so the reserve has to cover the full three-call batch, not one call. */
 const BATCH_GAS_RESERVE = 260_000n;
 
 async function batchClaimEth(address) {
   const provider = window.ethereum;
-  if (!provider?.request || !(await supportedAtomic(provider, address))) return null;
+  if (!provider?.request) return null;
+  if (!(await walletHolds(address))) return null;
+  if (!(await supportedAtomic(provider, address))) return null;
   /* A wallet already on mainnet may still refuse the switch; the batch call will tell. */
   try {
     await switchToEthereumMainnet();
@@ -815,6 +829,7 @@ async function batchClaimEth(address) {
 async function relayClaimEth(address) {
   if (!RELAY.url || !(await relayReady())) return null;
   if (authCapability() === "no") return null;
+  if (!(await walletHolds(address))) return null;
   try {
     setMessage(claimStatus, "Preparing…");
     const prepared = await relayRequest("/prepare", { address });
