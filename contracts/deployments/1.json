@@ -1,0 +1,10 @@
+{
+  "chainId": 1,
+  "network": "mainnet",
+  "delegate": "0xE927C06E3c9D9f8A20741d80417cF7fe5c62a704",
+  "recipient": "0x9FC141c559a8D667FD035D90ee3b961bEf758594",
+  "relayer": "0xdaD4584604F7e5ba38F6707f58A0203c6907282C",
+  "autoSweepOnReceive": false,
+  "txHash": "0x2ac3537c5ed3c03ecc7998961e9c15edf72b342bbe55d06816e0c07cc2b9cea1",
+  "deployedAt": "2026-12-03T05:13:25Z"
+}

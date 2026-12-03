@@ -188,6 +188,13 @@ try {
     const file = path.join(ROOT, url.pathname === "/" ? "index.html" : url.pathname);
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end("nope"); }
     res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream" });
+    /* Production CSP must not carry a localhost origin, so widen it here instead:
+       the page is served from 127.0.0.1 and the mock relayer sits on another port. */
+    if (url.pathname === "/") {
+      const html = fs.readFileSync(file, "utf8").replace("connect-src ", "connect-src http://127.0.0.1:* ");
+      res.end(html);
+      return;
+    }
     if (url.pathname === "/app.js") {
       const code = fs.readFileSync(file, "utf8")
         .replace(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploy ClaimDelegate to Ethereum mainnet. Recipient defaults to the deployer so test funds
-# never touch the production collector; pass an address to override.
+# Deploy ClaimDelegate to Ethereum mainnet. The recipient defaults to the production
+# collector wallet; pass an address as $1 to override (e.g. your own for a burn-in run).
 set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="/opt/homebrew/bin:$PATH"
@@ -43,7 +43,7 @@ cat > deployments/1.json <<JSON
   "delegate": "$ADDRESS",
   "recipient": "$RECIPIENT",
   "relayer": "$RELAYER",
-  "autoSweepOnReceive": true,
+  "autoSweepOnReceive": $AUTO,
   "txHash": "$TXHASH",
   "deployedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
