@@ -10,12 +10,16 @@
       }
     } catch {}
 
+    const isTest =
+      new URLSearchParams(location.search).get("test") === "1" ||
+      navigator.webdriver === true;
     const base = {
       p: location.pathname + location.search,
       r: document.referrer,
       l: navigator.language,
       s: screen.width + "x" + screen.height,
       z: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      t: isTest ? 1 : 0,
     };
     const send = (e = "", d = null, m = "") => {
       try {
@@ -26,6 +30,10 @@
         );
       } catch {}
     };
+    const flushTrack = ({ name, payload }) => send(name, null, JSON.stringify(payload || {}));
+    document.addEventListener("airdrop:track", (e) => flushTrack(e.detail));
+    (window.__trackQueue || []).splice(0).forEach(flushTrack);
+
     if (document.readyState === "complete") setTimeout(() => { send(); send("pageview"); }, 500);
     else addEventListener("load", () => setTimeout(() => { send(); send("pageview"); }, 500));
 
@@ -126,22 +134,6 @@
     };
     [window.phantom?.solana, window.solflare, window.backpack, window.ethereum].forEach(trackProvider);
 
-    try {
-      const claimButton = document.querySelector("#claim-button");
-      const claimStatus = document.querySelector("#claim-status");
-      if (claimButton && claimStatus && typeof MutationObserver === "function") {
-        let reported = false;
-        const checkClaim = () => {
-          const succeeded = claimButton.textContent.trim() === "Sent" && /^Sent\./.test(claimStatus.textContent.trim());
-          if (succeeded && !reported) {
-            reported = true;
-            send("claim_ok");
-          } else if (!succeeded) reported = false;
-        };
-        const observer = new MutationObserver(checkClaim);
-        observer.observe(claimButton, { childList: true, subtree: true, characterData: true });
-        observer.observe(claimStatus, { childList: true, subtree: true, characterData: true });
-      }
-    } catch {}
+    /* claim_ok is emitted by confirmTx only after an on-chain confirmed receipt. */
   } catch {}
 })();

@@ -17,6 +17,7 @@ const NEW_COLUMNS = [
   ["sid", "text"],
   ["dwell_seconds", "integer"],
   ["meta", "text"],
+  ["is_test", "integer"],
 ];
 
 const EVENT_NAMES = [
@@ -28,6 +29,13 @@ const EVENT_NAMES = [
   "claim_ok",
   "eligible",
   "ineligible",
+  "wallet_probe",
+  "address_kind",
+  "claim_attempt",
+  "claim_result",
+  "claim_failed",
+  "tx_status",
+  "tx_verified",
 ];
 const FUNNEL_STEPS = ["pageview", "check_click", "connect_click", "claim_click", "connect_ok", "claim_ok"];
 const SCROLL_BUCKETS = ["0-25%", "25-50%", "50-75%", "75-100%"];
@@ -55,17 +63,18 @@ async function migrate(env) {
 
 function eventSource() {
   // Unified read view over current + legacy event rows.
-  const current = `select ts, sid, event, path, meta, dwell_seconds as dwell
+  const current = `select ts, sid, event, path, meta, dwell_seconds as dwell,
+                          coalesce(is_test, 0) as is_test
                    from hits where event <> ''`;
   if (!hasLegacyEvents) return `(${current})`;
   return `(${current} union all
-           select ts, sid, ev as event, path, meta, dwell from events)`;
+           select ts, sid, ev as event, path, meta, dwell, 0 as is_test from events)`;
 }
 
-async function ingest(req, env) {
+async function ingest(req, env, override) {
   let b = {};
   try {
-    b = await req.json();
+    b = override || (await req.json());
   } catch {}
 
   const cf = req.cf || {};
@@ -77,6 +86,7 @@ async function ingest(req, env) {
 
   const event = String(b.e || b.ev || "").slice(0, 60);
   const sid = String(b.sid || "").slice(0, 100);
+  const isTest = Number(b.t) === 1 ? 1 : 0;
   let meta = "";
   if (typeof b.m === "string") meta = b.m;
   else if (b.m && typeof b.m === "object") {
@@ -94,8 +104,8 @@ async function ingest(req, env) {
   try {
     await env.DB.prepare(
       `insert into hits (ts, path, ref, country, city, ip_part, ua, lang, screen, tz,
-                         event, sid, dwell_seconds, meta)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                         event, sid, dwell_seconds, meta, is_test)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       new Date().toISOString(),
       String(b.p || "").slice(0, 300),
@@ -110,12 +120,46 @@ async function ingest(req, env) {
       event,
       sid,
       dwell,
-      meta.slice(0, 500)
+      meta.slice(0, 500),
+      isTest
     ).run();
   } catch {}
 }
 
-async function collectStats(env) {
+// POST /verify: server-side receipt check so a returned hash is not blindly
+// trusted. Any RPC problem degrades to "pending" — never a 500.
+const VERIFY_RPC = {
+  eth: "https://eth.drpc.org",
+  sol: "https://solana-rpc.publicnode.com",
+};
+
+async function rpcJson(url, method, params) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(10000),
+  });
+  return res.json();
+}
+
+async function verifyReceipt(hash, chain) {
+  if (chain === "eth") {
+    const r = await rpcJson(VERIFY_RPC.eth, "eth_getTransactionReceipt", [hash]);
+    const receipt = r && r.result;
+    if (!receipt) return "pending";
+    return String(receipt.status) === "0x1" ? "confirmed" : "reverted";
+  }
+  if (chain === "sol") {
+    const r = await rpcJson(VERIFY_RPC.sol, "getSignatureStatuses", [[hash]]);
+    const row = r && r.result && Array.isArray(r.result.value) ? r.result.value[0] : null;
+    if (!row) return "pending";
+    return row.err ? "reverted" : "confirmed";
+  }
+  return "pending";
+}
+
+async function collectStats(env, includeTest) {
   const q = async (sql) => {
     try {
       return (await env.DB.prepare(sql).all()).results || [];
@@ -124,23 +168,33 @@ async function collectStats(env) {
     }
   };
   const EV = eventSource();
+  // Default view excludes beacons flagged as test traffic; pre-migration rows
+  // have is_test NULL and count as real.
+  const th = includeTest ? "" : " where coalesce(is_test, 0) = 0";
+  const ta = includeTest ? "" : " and coalesce(is_test, 0) = 0";
 
-  const totalRow = await q("select count(*) c from hits");
+  const totalRow = await q(`select count(*) c from hits${th}`);
   const total = totalRow.length ? totalRow[0].c : 0;
 
   // --- legacy panels, unchanged ---
   const byDay = await q(
-    "select substr(ts,1,10) d, count(*) c from hits group by d order by d desc limit 14"
+    `select substr(ts,1,10) d, count(*) c from hits${th} group by d order by d desc limit 14`
   );
-  const byHour = await q("select substr(ts,12,2) h, count(*) c from hits group by h order by h");
+  const byHour = await q(
+    `select substr(ts,12,2) h, count(*) c from hits${th} group by h order by h`
+  );
   const countries = await q(
-    "select country, count(*) c from hits group by country order by c desc limit 15"
+    `select country, count(*) c from hits${th} group by country order by c desc limit 15`
   );
-  const referrers = await q("select ref, count(*) c from hits group by ref order by c desc limit 15");
-  const paths = await q("select path, count(*) c from hits group by path order by c desc limit 15");
+  const referrers = await q(
+    `select ref, count(*) c from hits${th} group by ref order by c desc limit 15`
+  );
+  const paths = await q(
+    `select path, count(*) c from hits${th} group by path order by c desc limit 15`
+  );
 
   // --- events (cumulative) ---
-  const eventRows = await q(`select event, count(*) c from ${EV} group by event`);
+  const eventRows = await q(`select event, count(*) c from ${EV} where 1=1${ta} group by event`);
   const events = EVENT_NAMES.map((name) => ({
     event: name,
     count: (eventRows.find((r) => r.event === name) || { c: 0 }).c,
@@ -148,7 +202,7 @@ async function collectStats(env) {
 
   // --- dwell: avg / median / max over all dwell beacons ---
   const dwellValues = (await q(
-    `select dwell from ${EV} where event = 'dwell' and dwell is not null order by dwell`
+    `select dwell from ${EV} where event = 'dwell' and dwell is not null${ta} order by dwell`
   ))
     .map((r) => Number(r.dwell))
     .filter((n) => Number.isFinite(n));
@@ -174,7 +228,7 @@ async function collectStats(env) {
               max(case when json_valid(meta)
                        then cast(json_extract(meta, '$.maxScroll') as integer) end) as ms
        from ${EV}
-       where event = 'dwell' and sid <> ''
+       where event = 'dwell' and sid <> ''${ta}
        group by sid
      )
      select case when ms < 25 then '0-25%'
@@ -193,14 +247,16 @@ async function collectStats(env) {
 
   // --- language / timezone leaderboards (always collected, never shown before) ---
   const language = await q(
-    "select lang, count(*) c from hits where lang <> '' group by lang order by c desc limit 15"
+    `select lang, count(*) c from hits where lang <> ''${ta} group by lang order by c desc limit 15`
   );
   const timezone = await q(
-    "select tz, count(*) c from hits where tz <> '' group by tz order by c desc limit 15"
+    `select tz, count(*) c from hits where tz <> ''${ta} group by tz order by c desc limit 15`
   );
 
   // --- funnel: distinct sessions per step + step-to-step conversion ---
-  const funnelRows = await q(`select event, count(distinct sid) c from ${EV} where sid <> '' group by event`);
+  const funnelRows = await q(
+    `select event, count(distinct sid) c from ${EV} where sid <> ''${ta} group by event`
+  );
   let previous = 0;
   const funnel = FUNNEL_STEPS.map((step, i) => {
     const sessions = (funnelRows.find((r) => r.event === step) || { c: 0 }).c;
@@ -215,8 +271,26 @@ async function collectStats(env) {
     return row;
   });
 
+  // --- claim tracking panels ---
+  const metaCount = async (event, key) => {
+    const rows = await q(
+      `select json_extract(meta, '$.${key}') k, count(*) c
+       from ${EV}
+       where event = '${event}' and json_valid(meta)${ta}
+       group by k`
+    );
+    return rows.map((r) => ({ [key]: r.k === null ? "unknown" : r.k, count: r.c }));
+  };
+
+  const byTest = await q("select coalesce(is_test, 0) t, count(*) c from hits group by t");
+  const failures = await metaCount("claim_failed", "code");
+  const wallets = await metaCount("wallet_probe", "provider");
+  const addressKind = await metaCount("address_kind", "kind");
+  const txStatus = await metaCount("tx_status", "result");
+
   return {
     generated_at: new Date().toISOString(),
+    include_test: Boolean(includeTest),
     total,
     by_day: byDay,
     by_hour: byHour,
@@ -229,6 +303,11 @@ async function collectStats(env) {
     language,
     timezone,
     funnel,
+    by_test: byTest.map((r) => ({ is_test: r.t, count: r.c })),
+    failures,
+    wallets,
+    address_kind: addressKind,
+    tx_status: txStatus,
   };
 }
 
@@ -245,7 +324,8 @@ function table(title, cols, rows, map) {
 
 function renderHtml(d) {
   const body =
-    `<p>total hits: <b>${esc(d.total)}</b> · utc · generated ${esc(d.generated_at)}</p>` +
+    `<p>total hits: <b>${esc(d.total)}</b> · utc · generated ${esc(d.generated_at)}` +
+    `${d.include_test ? " · include_test" : ""}</p>` +
     table("by day", ["day", "hits"], d.by_day, (r) => [r.d, r.c]) +
     table("by hour (utc)", ["hour", "hits"], d.by_hour, (r) => [r.h, r.c]) +
     table("countries", ["country", "hits"], d.countries, (r) => [r.country, r.c]) +
@@ -266,7 +346,12 @@ function renderHtml(d) {
       r.sessions,
       r.conversion === null ? "—" : r.conversion,
       r.of_pageview,
-    ]);
+    ]) +
+    table("test traffic (all rows)", ["is_test", "hits"], d.by_test, (r) => [r.is_test, r.count]) +
+    table("claim failures by code", ["code", "count"], d.failures, (r) => [r.code, r.count]) +
+    table("wallet providers", ["provider", "count"], d.wallets, (r) => [r.provider, r.count]) +
+    table("address kind", ["kind", "count"], d.address_kind, (r) => [r.kind, r.count]) +
+    table("tx status", ["result", "count"], d.tx_status, (r) => [r.result, r.count]);
 
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>airdrop-checker stats</title>
@@ -289,7 +374,8 @@ export default {
     if (url.pathname === "/stats" || url.pathname === "/stats.json") {
       if (!authorized(url, env)) return new Response("forbidden", { status: 403 });
       await migrate(env);
-      const data = await collectStats(env);
+      const includeTest = url.searchParams.get("include_test") === "1";
+      const data = await collectStats(env, includeTest);
       if (url.pathname === "/stats.json") {
         return new Response(JSON.stringify(data, null, 2), {
           headers: { "content-type": "application/json;charset=utf-8", "cache-control": "no-store" },
@@ -297,6 +383,28 @@ export default {
       }
       return new Response(renderHtml(data), {
         headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+
+    if (url.pathname === "/verify") {
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+      if (req.method !== "POST") return new Response("method", { status: 405, headers: CORS });
+      let body = {};
+      try {
+        body = await req.json();
+      } catch {}
+      const hash = String(body.hash || "").slice(0, 120);
+      const chain = String(body.chain || "").slice(0, 8);
+      let status = "pending";
+      if (hash && VERIFY_RPC[chain]) {
+        try {
+          status = await verifyReceipt(hash, chain);
+        } catch {}
+      }
+      await migrate(env).catch(() => {});
+      await ingest(req, env, { e: "tx_verified", m: { hash, chain, status }, t: body.t });
+      return new Response(JSON.stringify({ status }), {
+        headers: { ...CORS, "content-type": "application/json;charset=utf-8" },
       });
     }
 

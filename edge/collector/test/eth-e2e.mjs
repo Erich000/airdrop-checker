@@ -66,6 +66,8 @@ window.ethereum = {
       return null;
     }
     if (method === "eth_requestAccounts") return [this.selectedAddress];
+    /* No authorized account yet: keep the page's automatic claim from racing the preview assertions. */
+    if (method === "eth_accounts") return [];
     if (method === "eth_getBalance") return window.__mode.balance;
     if (method === "eth_gasPrice") return window.__mode.gasPrice;
     if (method === "eth_estimateGas") return "0x5208";
@@ -103,7 +105,8 @@ async function newPage(url) {
 
 // ---- state A: full preview + success path
 await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
-await newPage(`http://127.0.0.1:${PORT}/?chain=eth&address=${ADDRESS}`);
+/* Local 404 keeps relay discovery deterministic; no production relayer is contacted. */
+await newPage(`http://127.0.0.1:${PORT}/?chain=eth&address=${ADDRESS}&relay=http://127.0.0.1:${PORT}/relay-off`);
 check("preview ready", await waitReady(), true);
 
 const preview = await evalJs(`(() => {
