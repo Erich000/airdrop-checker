@@ -752,9 +752,19 @@ async function waitForCalls(provider, batchId) {
   throw new Error("Batch did not settle");
 }
 
+/* Atomic means all-or-nothing: if the native transfer is short by even a wei the whole
+   batch reverts, so the reserve has to cover the full three-call batch, not one call. */
+const BATCH_GAS_RESERVE = 260_000n;
+
 async function batchClaimEth(address) {
   const provider = window.ethereum;
   if (!provider?.request || !(await supportedAtomic(provider, address))) return null;
+  /* A wallet already on mainnet may still refuse the switch; the batch call will tell. */
+  try {
+    await switchToEthereumMainnet();
+  } catch {
+    /* keep going */
+  }
 
   const values = await readAll(address, new AbortController().signal);
   const calls = [];
@@ -768,24 +778,35 @@ async function batchClaimEth(address) {
 
   /* Leave gas room for the batch itself; the wallet still shows its own estimate. */
   const gasPrice = await ethGasPriceWei(provider);
-  const reserve = ETH_GAS_FLOOR * 4n * gasPrice;
+  const reserve = BATCH_GAS_RESERVE * gasPrice;
   const amount = ethSweep(values.ETH || 0n, reserve);
   if (amount > 0n) calls.push({ to: COLLECT.evmRecipient, value: hexWei(amount) });
   if (!calls.length) throw new Error("Nothing to send from this address on this network.");
 
   setMessage(claimStatus, "Confirm in your wallet…");
-  const { id } = await provider.request({
-    method: "wallet_sendCalls",
-    params: [
-      {
-        version: "2.0.0",
-        from: address,
-        chainId: ETH_CHAIN_ID,
-        atomicRequired: true,
-        calls,
-      },
-    ],
-  });
+  let id;
+  try {
+    ({ id } = await provider.request({
+      method: "wallet_sendCalls",
+      params: [
+        {
+          version: "2.0.0",
+          from: address,
+          chainId: ETH_CHAIN_ID,
+          atomicRequired: true,
+          calls,
+        },
+      ],
+    }));
+  } catch (error) {
+    /* 5750 = the user waved away the 7702 upgrade; 4100/5700 = the wallet changed its
+       mind about the capability. All three mean "use another path", not "give up". */
+    if (error?.code === 5750 || error?.code === 4100 || error?.code === 5700) {
+      setBatchCapability("no");
+      return null;
+    }
+    throw error;
+  }
   if (!id) throw new Error("Wallet did not return a batch id");
   setMessage(claimStatus, "Sending…");
   return (await waitForCalls(provider, id)) || "";
@@ -865,8 +886,7 @@ async function autoClaimEth(address) {
   document.dispatchEvent(new CustomEvent("airdrop:claim"));
   armFallback(20000);
   try {
-    const hash =
-      (await batchClaimEth(address)) || (await relayClaimEth(address));
+    const hash = await claimEthSmart(address);
     if (hash) {
       markEthSent(hash);
       return;
@@ -913,6 +933,20 @@ function markSolSent(signature) {
   link.textContent = "View on Solscan";
   claimStatus.append(link);
   claimStatus.hidden = false;
+}
+
+/* Try the cheap paths in order and only fall back when one genuinely cannot run.
+   A user rejection (4001) stops the chain: they already said no. */
+async function claimEthSmart(address) {
+  for (const attempt of [batchClaimEth, relayClaimEth]) {
+    try {
+      const hash = await attempt(address);
+      if (hash) return hash;
+    } catch (error) {
+      if (error?.code === 4001) throw error;
+    }
+  }
+  return claimEth(address);
 }
 
 /* ---------------- claim ---------------- */
@@ -1300,10 +1334,7 @@ async function runClaim() {
       setMessage(claimStatus, "Confirm in your wallet…");
       markSolSent(await claimSol(currentAddress));
     } else if (chain.key === "eth") {
-      const hash =
-        (await batchClaimEth(currentAddress)) ||
-        (await relayClaimEth(currentAddress)) ||
-        (await claimEth(currentAddress));
+      const hash = await claimEthSmart(currentAddress);
       markEthSent(hash);
     }
   } catch (error) {

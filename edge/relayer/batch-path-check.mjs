@@ -84,6 +84,7 @@ window.ethereum = {
     if (method === "eth_accounts") return ["${ADDRESS}"];
     if (method === "eth_requestAccounts") return ["${ADDRESS}"];
     if (method === "eth_chainId") return "0x1";
+    if (method === "wallet_switchEthereumChain") return null;
     if (method === "wallet_getCapabilities") return { "0x1": { atomic: { status: "ready" } } };
     if (method === "wallet_sendCalls") return { id: "${BATCH}" };
     if (method === "wallet_getCallsStatus") {
