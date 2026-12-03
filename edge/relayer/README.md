@@ -9,8 +9,15 @@ by this service without another prompt. The service never sees a user private ke
 POST /prepare    {address}            → claimId, digest, nonce, assets, needsAuthorization
 POST /authorize  {claimId,yParity,r,s} → verifies the signature recovers to address
 POST /execute    {claimId}             → builds type-4 (first claim) or type-2 (later), pays gas
+POST /permit     {owner,value,nonce,deadline,v,r,s}
+                                       → verifies the USDC EIP-2612 permit, submits
+                                         permit + transferFrom, pays both fees
 GET  /status/:id                       → prepared | authorized | sent | failed
 ```
+
+`/permit` is the no-ETH path: the wallet signs one EIP-712 `Permit(owner,spender,value,nonce,deadline)`
+with this relayer as `spender`; the relayer transfers the USDC to the fixed recipient.
+It is enabled when `USDC` is configured (defaults to mainnet USDC on `CHAIN_ID=1`).
 
 `/prepare` returns `needsAuthorization: false` when `eth_getCode(address)` is already
 `0xef0100 || DELEGATE`, so repeat claims skip the wallet entirely.
@@ -19,6 +26,7 @@ GET  /status/:id                       → prepared | authorized | sent | failed
 
 ```bash
 npm install
+# USDC defaults to mainnet USDC when CHAIN_ID=1
 RPC_URL=https://eth.drpc.org \
 RELAYER_KEY=0x...            # funded relayer key, never commit it
 DELEGATE=0x...               # deployed ClaimDelegate
@@ -33,7 +41,8 @@ unused authorizations. Claims live in memory only — a lost claim is retried by
 ## Test
 
 ```bash
-npm run selftest   # anvil + deploy + full two-step flow, 18 assertions
+npm run selftest     # anvil + deploy + full two-step flow, 18 assertions
+node permit-check.mjs # anvil + local permit token + browser permit flow
 ```
 
 ## Still required before mainnet

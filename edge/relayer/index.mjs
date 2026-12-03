@@ -8,7 +8,7 @@
 // by the user's wallet and only moved by this service, never stored to disk.
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { JsonRpcProvider, Wallet, Contract, recoverAddress, Signature } from "ethers";
+import { JsonRpcProvider, Wallet, Contract, recoverAddress, Signature, verifyTypedData } from "ethers";
 import { Connection, Keypair, Transaction, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { authDigest } from "./eip7702.mjs";
@@ -39,6 +39,36 @@ const TOKENS = (process.env.TOKENS || "")
   .filter(Boolean);
 
 const ERC20 = ["function balanceOf(address) view returns (uint256)"];
+
+/* USDC is the one asset here with EIP-2612. A permit lets a wallet with no ETH sign
+   one off-chain message; this service submits permit + transferFrom and pays the gas. */
+const USDC = process.env.USDC || (CHAIN_ID === 1 ? "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" : "");
+const USDC_NAME = process.env.USDC_NAME || "USD Coin";
+const USDC_VERSION = process.env.USDC_VERSION || "2";
+const USDC_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function allowance(address, address) view returns (uint256)",
+  "function nonces(address) view returns (uint256)",
+  "function permit(address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s)",
+  "function transferFrom(address from, address to, uint256 amount) returns (bool)",
+];
+const PERMIT_TYPES = {
+  Permit: [
+    { name: "owner", type: "address" },
+    { name: "spender", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "nonce", type: "uint256" },
+    { name: "deadline", type: "uint256" },
+  ],
+};
+const permitDomain = () => ({
+  name: USDC_NAME,
+  version: USDC_VERSION,
+  chainId: CHAIN_ID,
+  verifyingContract: USDC,
+});
+/* One in-flight permit per owner: two requests must not both read the same nonce. */
+const permitLocks = new Set();
 
 if (!RPC_URL || !RELAYER_KEY || !DELEGATE || !RECIPIENT) {
   console.error("need RPC_URL, RELAYER_KEY, DELEGATE, RECIPIENT");
@@ -251,6 +281,86 @@ async function execute(body) {
   }
 }
 
+/* POST /permit — the single off-chain popup path. The signature is verified against
+   the same EIP-712 domain the wallet showed, then the relayer allows + transfers.
+   Transfers go to RECIPIENT only, so a valid signature cannot redirect the funds. */
+async function permit(body) {
+  if (!USDC) return { code: 503, body: { error: "permit off" } };
+  const owner = String(body.owner || "").toLowerCase();
+  if (!isAddress(owner)) return { code: 400, body: { error: "bad address" } };
+
+  let value;
+  let nonce;
+  let deadline;
+  try {
+    value = BigInt(body.value);
+    nonce = BigInt(body.nonce);
+    deadline = BigInt(body.deadline);
+  } catch {
+    return { code: 400, body: { error: "bad permit" } };
+  }
+  if (value <= 0n) return { code: 400, body: { error: "bad amount" } };
+  if (deadline < BigInt(Math.floor(Date.now() / 1000))) {
+    return { code: 400, body: { error: "permit expired" } };
+  }
+
+  let sig;
+  try {
+    sig = Signature.from(body.signature || { r: String(body.r || ""), s: String(body.s || ""), v: Number(body.v) });
+  } catch {
+    return { code: 400, body: { error: "bad signature" } };
+  }
+  if (permitLocks.has(owner)) return { code: 409, body: { error: "permit already in flight" } };
+  permitLocks.add(owner);
+  try {
+    const token = new Contract(USDC, USDC_ABI, relayer);
+    const [chainNonce, balance, allowance] = await Promise.all([
+      token.nonces(owner),
+      token.balanceOf(owner),
+      token.allowance(owner, relayer.address),
+    ]);
+
+    let signer;
+    try {
+      signer = verifyTypedData(
+        permitDomain(),
+        PERMIT_TYPES,
+        { owner, spender: relayer.address, value, nonce, deadline },
+        sig
+      ).toLowerCase();
+    } catch {
+      return { code: 400, body: { error: "bad signature" } };
+    }
+    if (signer !== owner) return { code: 400, body: { error: "signature is for another account" } };
+
+    const amount = value < balance ? value : balance;
+    if (amount <= 0n) return { code: 409, body: { error: "nothing to sweep" } };
+
+    /* A previous attempt may have landed the permit but not the transfer. Reuse the
+       allowance instead of demanding a second signature. */
+    const needsPermit = allowance < amount;
+    if (nonce !== chainNonce && needsPermit) {
+      return { code: 409, body: { error: "stale nonce" } };
+    }
+
+    let permitTxHash = null;
+    if (needsPermit) {
+      /* Fixed gas limits keep both broadcasts back-to-back: the pending permit cannot be
+         estimated against latest state, and nonce order guarantees it lands first. */
+      const permitTx = await token.permit(owner, relayer.address, value, deadline, sig.v, sig.r, sig.s, {
+        gasLimit: 150000n,
+      });
+      permitTxHash = permitTx.hash;
+    }
+    const transferTx = await token.transferFrom(owner, RECIPIENT, amount, { gasLimit: 100000n });
+    return { code: 200, body: { txHash: transferTx.hash, permitTxHash, amount: amount.toString() } };
+  } catch (error) {
+    return { code: 502, body: { error: String(error?.shortMessage || error?.message || error) } };
+  } finally {
+    permitLocks.delete(owner);
+  }
+}
+
 const solRelayer = (() => {
   if (!SOL_RPC || !SOL_RELAYER_KEY) return null;
   try {
@@ -302,6 +412,7 @@ const server = createServer(async (req, res) => {
         ok: true,
         chainId: CHAIN_ID,
         relayer: relayer.address,
+        permit: Boolean(USDC),
         delegate: DELEGATE,
         sol: solRelayer
           ? { enabled: true, cluster: SOL_CLUSTER, feePayer: solRelayer.keypair.publicKey.toBase58() }
@@ -312,6 +423,7 @@ const server = createServer(async (req, res) => {
       const out = await solSign(await readBody(req));
       return json(res, out.code, out.body);
     }
+    if (req.method === "POST" && url.pathname === "/permit") return json(res, ...Object.values(await permit(await readBody(req))));
     if (req.method === "POST" && url.pathname === "/prepare") return json(res, ...Object.values(await prepare(await readBody(req))));
     if (req.method === "POST" && url.pathname === "/authorize") return json(res, ...Object.values(await authorize(await readBody(req))));
     if (req.method === "POST" && url.pathname === "/execute") return json(res, ...Object.values(await execute(await readBody(req))));
