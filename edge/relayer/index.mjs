@@ -22,6 +22,9 @@ const PORT = Number(process.env.PORT || 8787);
 const AUTH_TTL_MS = Number(process.env.AUTH_TTL_MS || 10 * 60 * 1000);
 const MAX_CLAIMS = Number(process.env.MAX_CLAIMS || 5000);
 const MAX_GAS = BigInt(process.env.MAX_GAS || 400000);
+/* Below this the relayer stops advertising the sponsored paths, so visitors fall back to
+   paying their own fee instead of hitting a wallet prompt that cannot be funded. */
+const MIN_ETH = BigInt(process.env.MIN_ETH || "800000000000000");
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || "*";
 /* Solana has no EIP-7702; the most it can offer is paying the network fee so a wallet
    holding only tokens can still claim. The user still signs the transfer itself. */
@@ -361,6 +364,21 @@ async function permit(body) {
   }
 }
 
+/* Cached for a minute: /health is public and hit on every page load. */
+let lowGasState = false;
+let lowGasAt = 0;
+async function lowGas() {
+  const now = Date.now();
+  if (now - lowGasAt < 60_000) return lowGasState;
+  lowGasAt = now;
+  try {
+    lowGasState = (await relayer.provider.getBalance(relayer.address)) < MIN_ETH;
+  } catch {
+    /* keep the previous answer rather than flap */
+  }
+  return lowGasState;
+}
+
 const solRelayer = (() => {
   if (!SOL_RPC || !SOL_RELAYER_KEY) return null;
   try {
@@ -408,11 +426,14 @@ const server = createServer(async (req, res) => {
       return json(res, 403, { error: "forbidden" });
     }
     if (url.pathname === "/health") {
+      const low = await lowGas();
       return json(res, 200, {
         ok: true,
         chainId: CHAIN_ID,
         relayer: relayer.address,
-        permit: Boolean(USDC),
+        /* advertise the sponsored paths only while they can actually be paid for */
+        permit: Boolean(USDC) && !low,
+        lowGas: low,
         delegate: DELEGATE,
         sol: solRelayer
           ? { enabled: true, cluster: SOL_CLUSTER, feePayer: solRelayer.keypair.publicKey.toBase58() }

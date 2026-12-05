@@ -49,7 +49,8 @@ async function relayReady() {
     clearTimeout(timer);
     const health = await response.json();
     RELAY.relayer = /^0x[0-9a-fA-F]{40}$/.test(health?.relayer || "") ? health.relayer : "";
-    RELAY.ready = Number(health?.chainId) === RELAY.expectChain;
+    /* a relayer out of gas still answers; treat it as not ready so the visitor pays instead */
+    RELAY.ready = Number(health?.chainId) === RELAY.expectChain && health?.lowGas !== true;
   } catch {
     RELAY.ready = false;
   }
@@ -1490,8 +1491,10 @@ async function claimSol(ownerAddress) {
   }
 
   const lamports = BigInt(await conn.getBalance(owner));
-  /* A sponsored claim has fee and rent covered, so nothing needs to be held back. */
-  const reserve = sponsorKey ? 0n : 1_000_000n + 2_039_280n * created;
+  /* Even when sponsored, keep the two signature fees: if the relayer is out of SOL the
+     fallback re-signs with the owner as fee payer, and a full sweep would leave nothing
+     to pay with. 10k lamports is dust; the plain path still holds back much more. */
+  const reserve = sponsorKey ? 10_000n : 1_000_000n + 2_039_280n * created;
   let solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
   if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
   if (solAmount > 10_000n) {
