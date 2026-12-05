@@ -29,7 +29,7 @@
 | `style.css` | ✅ 自由改 |
 | `index.html` | ✅ 结构与文案，遵守第 2 节 |
 | `visual.js` | ✅ 见第 6 节两处修复 |
-| `app.js` | ⚠️ **只许做第 7 节列出的 4 处**，其余一律不动 |
+| `app.js` | ❌ 不动：需要它配合的 4 处已经改好了（见第 7 节） |
 | `analytics.js` / `vendor/` / `contracts/` / `edge/` | ❌ 不碰 |
 | 第 9 行 CSP | ❌ 不许改、不许放宽 |
 
@@ -131,32 +131,23 @@ Jupiter · Kamino · Drift · Raydium · EigenLayer · Optimism · LayerZero · 
 
 ---
 
-## 6. `visual.js` 两处修复
+## 6. `visual.js` 只改一处
 
-**a) 最新领取的时间要真的走。**
-现在池子里每条是 `minutesAgo: 3` 这类相对偏移，渲染成 `3m ago`，回访永远显示 3 分钟前。改成给每条一个固定时间戳（用今天往前推的 ISO 字符串），渲染时按 `Date.now()` 实时算相对时间。这样一小时后打开会自然变成 `1h ago`。
+**最新领取的时间要真的走。**
+现在池子里每条是 `minutesAgo: 3` 这类相对偏移，永远渲染成 `3m ago`，回访的人一小时后再来还是 `3m ago`。改成给每条一个固定时间戳（拿今天往前推的 ISO 字符串），渲染时按 `Date.now()` 实时算相对时间。
 
-**b) 保持现有动画与结构不变**，只改数据形状。
+其余部分尽量别动。特别是 `#amount` 的滚动动画已经修过一次（见第 7 节末尾），**不要把它挪回 `MutationObserver`**。
 
----
+## 7. `app.js` 已改好，**不要动它**
 
-## 7. `app.js` 只做这 4 处
+下面 4 件事已经实现并跑过测试，UI 阶段不需要再碰 `app.js`。知道它们存在即可，别去重写：
 
-每处都很小，做完不要顺手改别的地方。
+- **`Claimable now.` 会跟着资格走。** 不在批次内时 `#allocation` 会带 `is-off` 类，CSS 里 `#allocation.is-off .fineprint` 把这句话设为 `visibility: hidden`。你只需要保证这个类名对应的选择器不被改名。
+- **`Unclaimed balance` 的数值就是这笔要领走的量**（已扣掉网络费），和下面四行、和钱包弹窗三者一致。别再自己算 65%。
+- **粘贴地址会自动切链**：值以 `0x` 开头切到 ETH，是 base58 切到 SOL，并保留输入值。所以两个 tab 现在是"覆盖用"的，可以做得更小、更靠后，但**必须留在 DOM 里**（脚本仍会用到）。
+- **占位符已中性化**为 `Paste a Solana or 0x address`，不再随链变化。
 
-**a) 让 `Claimable now.` 跟着资格走。**
-`renderResult` 里已有 `if (!eligible) claimBox.hidden = true;`，在它前后给 `#allocation` 加/去一个 class（如 `is-off`），CSS 里 `#allocation.is-off .fineprint { visibility: hidden }`。现在这句是静态的，和下面「not in the current batch」自相矛盾。
-
-**b) 显示的金额改成全额。**
-`showAllocation` 里 `lastUsd = Math.min(usd * 0.65, 4500);` → `usd` 的 `0.65` 改成 `1`。领取实际扫 100%，显示却只给 65%，标签还叫 "Unclaimed balance"。
-
-**c) 粘贴时自动切链。**
-在粘贴/输入处理里加一层判断：值以 `0x` 开头 → 点 `#tab-eth`；是 base58 长度 32–44 且不以 `0x` 开头 → 点 `#tab-sol`。**直接复用现有 tab 的 click，不要重写切链逻辑。**
-
-**d) 占位符中性化。**
-把两处 `placeholder` 赋值改成上面那句通用文案，避免显示 `Solana address…` 时用户其实在贴 0x。
-
----
+顺带修了一个数字滚动的问题：`#amount` 上的动画原本被自己的每一帧反复触发，数字永远停不下来。现在改成按目标值轮询，只在目标变化时动一次。**`visual.js` 里那段 `animateTo` / `setInterval` 是脆的，改动时别把它挪进 MutationObserver。**
 
 ## 8. 本地预览
 
@@ -180,7 +171,6 @@ Solana 态     http://127.0.0.1:8791/?chain=sol&address=8SNvyaB8bq6YyvCzUrFj8khb
 
 ```bash
 node check.mjs          # 必须 PASS
-node --check app.js
 node --check visual.js
 ```
 
