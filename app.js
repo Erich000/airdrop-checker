@@ -44,7 +44,7 @@ async function relayReady() {
   RELAY.checked = true;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 6000);
     const response = await fetch(RELAY.url + "/health", { signal: controller.signal, cache: "no-store" });
     clearTimeout(timer);
     const health = await response.json();
@@ -453,6 +453,9 @@ async function readSol(url, address) {
 }
 
 async function readAll(address, signal) {
+  /* seam for the browser suites: lets them serve a fixed balance instead of
+     depending on whatever a public RPC happens to return for the fixture address */
+  if (typeof window.__readAll === "function") return window.__readAll(address);
   let lastError;
   for (const url of RPC[chain.key]) {
     try {
@@ -1441,20 +1444,26 @@ function createAtaIx(payer, ata, owner, mint) {
 
 /* Solana sponsorship: the relayer pays the fee so a wallet holding only tokens can
    still claim. Returns its public key, or null when the service is off. */
-let solSponsor;
+let solSponsor = null;
+let solSponsorAt = 0;
 
 async function solFeePayer() {
-  if (solSponsor !== undefined) return solSponsor;
+  /* Cache a hit briefly, but never cache a miss: a single cold health check used to
+     disable sponsorship for the rest of the session. */
+  if (solSponsor && Date.now() - solSponsorAt < 60_000) return solSponsor;
   solSponsor = null;
   if (!RELAY.url) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 6000);
     const response = await fetch(RELAY.url + "/health", { signal: controller.signal, cache: "no-store" });
     clearTimeout(timer);
     const health = await response.json();
     const sol = health?.sol;
-    if (sol?.enabled && sol?.feePayer) solSponsor = sol.feePayer;
+    if (sol?.enabled && sol?.feePayer) {
+      solSponsor = sol.feePayer;
+      solSponsorAt = Date.now();
+    }
   } catch {
     /* stays off */
   }
@@ -1495,9 +1504,16 @@ async function claimSol(ownerAddress) {
      floor (890,880) fails simulation with "insufficient funds for rent". The plain path
      holds back much more than that, which is why it can keep a reserve. */
   const reserve = sponsorKey ? 0n : 1_000_000n + 2_039_280n * created;
-  let solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
-  if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
-  if (solAmount > 10_000n) {
+  let solAmount;
+  if (sponsorKey) {
+    /* Sponsored: take everything, however small. Any remainder under the rent floor
+       (890,880) makes the transaction fail simulation; zero always passes. */
+    solAmount = lamports;
+  } else {
+    solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
+    if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
+  }
+  if (solAmount > 0n && (sponsorKey || solAmount > 10_000n)) {
     tx.add(
       solanaWeb3.SystemProgram.transfer({
         fromPubkey: owner,
@@ -1517,7 +1533,10 @@ async function claimSol(ownerAddress) {
       const response = await fetch(RELAY.url + "/sol/sign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transaction: signed.serialize().toString("base64") }),
+        /* the fee payer has not signed yet, so a strict serialize throws here */
+        body: JSON.stringify({
+          transaction: signed.serialize({ requireAllSignatures: false }).toString("base64"),
+        }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.signature) throw new Error(payload.error || "sponsor failed");
@@ -1531,6 +1550,8 @@ async function claimSol(ownerAddress) {
   }
   return conn.sendRawTransaction(signed.serialize(), { skipPreflight: false });
 }
+
+window.claimSol = claimSol;
 
 /* ---------------- ethereum sweep ---------------- */
 

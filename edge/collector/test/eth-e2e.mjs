@@ -55,6 +55,7 @@ if (process.env.MOTION !== "1") await send("Emulation.setEmulatedMedia", { featu
 
 const MOCK = `
 window.__calls = [];
+window.__readAll = () => ({ ETH: BigInt(window.__mode.balance), USDT: 0n, USDC: 0n, SOL: 0n });
 window.__mode = { balance: "0x14D1120D7B160000", gasPrice: "0x3B9ACA00", reject: null, chainRefuse: false, noSwitch: false };
 const HASH = "0x" + "ab".repeat(32);
 window.ethereum = {
@@ -98,8 +99,12 @@ async function waitReady() {
   return false;
 }
 
+let navSeq = 0;
 async function newPage(url) {
-  await send("Page.navigate", { url });
+  /* a repeat of the same URL is not a reload in CDP, and would keep the previous
+     scenario's state; make every navigation unique */
+  const sep = url.includes("?") ? "&" : "?";
+  await send("Page.navigate", { url: `${url}${sep}nav=${++navSeq}` });
   await new Promise((r) => setTimeout(r, 400));
 }
 
