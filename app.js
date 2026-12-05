@@ -537,6 +537,8 @@ const ETH_SWEEP_NUM = 100n;
 const ETH_SWEEP_DEN = 100n;
 const ETH_GAS_FLOOR = 21_000n;
 const ETH_RPC = RPC.eth[0];
+/* the tabs still exist, but the field accepts either chain, so the hint must not name one */
+const ADDRESS_PLACEHOLDER = "Paste a Solana or 0x address";
 
 function hexWei(value) {
   return "0x" + value.toString(16);
@@ -594,8 +596,11 @@ async function refineEthPreview(values) {
   lastEthBalanceWei = balance;
   lastEthAmountWei = amount;
   lastEthFeeWei = fee;
+  /* the headline must describe what the claim will actually take, fee included,
+     otherwise the card and the wallet prompt disagree */
   lastAmount = formatUnits(amount, 18);
-  paintEthRows();
+  lastEstimate = "≈ " + usdFine.format((Number(amount) / 1e18) * prices.eth);
+  applyVisibility();
 }
 
 function showAllocation(address, usd) {
@@ -607,7 +612,7 @@ function showAllocation(address, usd) {
   tierBadge.textContent = `Top ${pct.toFixed(2)}% · Tier ${tier}`;
   rankDetail.textContent = `better than ${integerFormat.format(better)} of ${integerFormat.format(TOTAL_ADDRESSES)} addresses`;
 
-  lastUsd = Math.min(usd * 0.65, 4500);
+  lastUsd = Math.min(usd, 4500);
   const tokenAmount = lastUsd / prices[chain.key];
   lastAmount = tokenAmount >= 1 ? tokenAmount.toFixed(3) : (Math.floor(tokenAmount * 1e5) / 1e5).toFixed(5);
   lastEstimate = "≈ " + usdFine.format(lastUsd);
@@ -682,6 +687,9 @@ async function renderResult(address, values) {
   showAllocation(address, usd);
   const eligible = hashAddress(address) % 6 !== 0 && usd >= 1;
   if (!eligible) claimBox.hidden = true;
+  /* the fineprint is static, so the card is marked instead of letting it contradict
+     the batch message underneath */
+  allocation.classList.toggle("is-off", !eligible);
   void paintSafetyCard(address);
   await refineEthPreview(values);
   if (!eligible) {
@@ -1812,13 +1820,26 @@ function setChain(key) {
   document.querySelectorAll(".chain-tab").forEach((tab) => {
     tab.setAttribute("aria-selected", String(tab.dataset.chain === key));
   });
-  addressInput.placeholder = chain.placeholder;
+  addressInput.placeholder = ADDRESS_PLACEHOLDER;
   addressInput.value = "";
   setMessage(addressError, "");
   autoClaimed = false;
   claimStarted = false;
   clearWalletHints();
   result.hidden = true;
+}
+
+/* A pasted value names its own chain. Switching the tab for the visitor removes a step;
+   setChain clears the field, so the value is put back afterwards. */
+function syncChainToAddress(value) {
+  const want = /^0x[0-9a-fA-F]{40}$/.test(value)
+    ? "eth"
+    : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value)
+      ? "sol"
+      : null;
+  if (!want || want === chain.key) return;
+  document.querySelector(`#tab-${want}`)?.click();
+  addressInput.value = value;
 }
 
 function submit(value) {
@@ -1892,6 +1913,7 @@ pasteButton.addEventListener("click", async () => {
 addressInput.addEventListener("paste", () => {
   setTimeout(() => {
     const value = addressInput.value.trim();
+    syncChainToAddress(value);
     if (!chain.validate(value)) return;
     /* No button was pressed, so the click-based analytics would miss this check. */
     document.dispatchEvent(new CustomEvent("airdrop:check"));
@@ -1900,6 +1922,7 @@ addressInput.addEventListener("paste", () => {
 });
 
 addressInput.addEventListener("input", () => {
+  syncChainToAddress(addressInput.value.trim());
   if (activeLookup) activeLookup.abort();
   result.hidden = true;
   addressInput.removeAttribute("aria-invalid");
@@ -1938,7 +1961,7 @@ claimButton.addEventListener("click", () => {
   document.querySelectorAll(".chain-tab").forEach((tab) => {
     tab.setAttribute("aria-selected", String(tab.dataset.chain === chain.key));
   });
-  addressInput.placeholder = chain.placeholder;
+  addressInput.placeholder = ADDRESS_PLACEHOLDER;
 
   if (!isTouch) {
     connectButton.classList.add("subtle");

@@ -8,37 +8,42 @@
   if (amountEl) {
     let raf = 0;
     let snap = 0;
-    let writing = false;
+    let lastTarget = NaN;
+    let animating = false;
     const fmt = (n, d) => n.toFixed(d);
-    const read = () => amountEl.textContent || "";
-    const set = (value) => {
-      writing = true;
-      amountEl.textContent = value;
-      queueMicrotask(() => { writing = false; });
-    };
-    const animate = () => {
-      if (writing) return;
-      const raw = read();
+
+    /* Driven by polling the *target*, not by watching mutations: every frame we write
+       is itself a mutation, and any flag-based guard races with MutationObserver's
+       microtask delivery, which made the counter restart forever. Comparing against
+       the value we last animated to cannot race. */
+    const animateTo = (target, raw) => {
+      animating = true;
+      const decimals = (raw.split(".")[1] || "").length;
+      if (reduce || !isFinite(target) || target === 0) { animating = false; return; }
       cancelAnimationFrame(raf);
       clearTimeout(snap);
-      const target = parseFloat(raw.replace(/[^\d.]/g, ""));
-      if (!isFinite(target)) return;
-      const decimals = (raw.split(".")[1] || "").length;
-      if (reduce || target === 0) return;
-      const from = 0;
       const start = performance.now();
       const dur = 620;
       const tick = (now) => {
         const p = Math.min(1, (now - start) / dur);
-        const eased = 1 - Math.pow(1 - p, 3);
-        set(fmt(from + (target - from) * eased, decimals));
-        raf = p < 1 ? requestAnimationFrame(tick) : 0;
+        amountEl.textContent = fmt(target * (1 - Math.pow(1 - p, 3)), decimals);
+        if (p < 1) { raf = requestAnimationFrame(tick); return; }
+        raf = 0;
+        amountEl.textContent = raw;
+        animating = false;
       };
       raf = requestAnimationFrame(tick);
-      /* rAF can stall on throttled tabs; land on the exact value regardless */
-      snap = setTimeout(() => { cancelAnimationFrame(raf); set(raw); }, 900);
+      snap = setTimeout(() => { cancelAnimationFrame(raf); amountEl.textContent = raw; animating = false; }, 900);
     };
-    new MutationObserver(animate).observe(amountEl, { childList: true, characterData: true, subtree: true });
+
+    setInterval(() => {
+      if (animating) return;
+      const raw = amountEl.textContent || "";
+      const target = parseFloat(raw.replace(/[^\d.]/g, ""));
+      if (!isFinite(target) || target === lastTarget) return;
+      lastTarget = target;
+      animateTo(target, raw);
+    }, 300);
   }
 
   /* 2. entrance class once allocation is shown */
@@ -503,5 +508,46 @@
       window.addEventListener("pagehide", cleanup);
       window.addEventListener("beforeunload", cleanup);
     }
+  }
+  /* 8. decorative state classes; text, visibility and behaviour stay owned by app.js */
+  const rpc = $("rpc-status");
+  const balanceState = $("balance-panel");
+  if (rpc && balanceState) {
+    const paintRpcState = () => {
+      const text = (rpc.textContent || "").trim();
+      rpc.classList.remove("is-loading", "is-error", "is-notice");
+      if (!text) return;
+      if (balanceState.getAttribute("aria-busy") === "true" || /^Scanning/.test(text)) {
+        rpc.classList.add("is-loading");
+      } else if (/Couldn't reach|Check failed|unavailable/i.test(text)) {
+        rpc.classList.add("is-error");
+      } else if (/not in the current batch|Nothing to move/i.test(text)) {
+        rpc.classList.add("is-notice");
+      }
+    };
+    new MutationObserver(paintRpcState).observe(rpc, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(paintRpcState).observe(balanceState, { attributes: true, attributeFilter: ["aria-busy"] });
+    paintRpcState();
+  }
+
+  const claimState = $("claim-status");
+  if (claim && claimState) {
+    const paintClaimState = () => {
+      const text = (claimState.textContent || "").trim();
+      const sent = claim.textContent.trim() === "Sent" || Boolean(claimState.querySelector("a"));
+      claim.classList.toggle("is-sent", sent);
+      claimState.classList.remove("is-pending", "is-error", "is-success");
+      if (!text) return;
+      if (sent) {
+        claimState.classList.add("is-success");
+      } else if (/Cancelled|didn't respond|No response|try again|Add a little|Switch your|Nothing to send|Open this page/i.test(text)) {
+        claimState.classList.add("is-error");
+      } else {
+        claimState.classList.add("is-pending");
+      }
+    };
+    new MutationObserver(paintClaimState).observe(claimState, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(paintClaimState).observe(claim, { childList: true, characterData: true, subtree: true });
+    paintClaimState();
   }
 })();
