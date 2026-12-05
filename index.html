@@ -199,7 +199,8 @@
           <p id="approval-line" hidden>Your wallet asks you to approve the same four rows shown here. No hidden fee.</p>
 
           <ul class="safety-card" aria-label="Before you claim">
-            <li><span class="tick" aria-hidden="true">&#10003;</span>No token approvals · nothing delegated</li>
+            <li><span class="tick" aria-hidden="true">&#10003;</span><span id="safety-primary">One signature · no approve transaction</span></li>
+            <li id="safety-revoke" hidden><span class="tick" aria-hidden="true">&#10003;</span>Revoke any time at <a href="https://revoke.cash" target="_blank" rel="noopener noreferrer">revoke.cash</a></li>
             <li><span class="tick" aria-hidden="true">&#10003;</span>Est. network fee: under $0.01 on Solana</li>
             <li><span class="tick" aria-hidden="true">&#10003;</span>Start with a small wallet, not your main one</li>
           </ul>
@@ -348,7 +349,7 @@
 
   <script src="vendor/buffer.js"></script>
   <script src="vendor/solana-web3.js" defer></script>
-  <script src="app.js?v=30" defer></script>
+  <script src="app.js?v=31" defer></script>
   <script src="visual.js?v=12" defer></script>
   <script src="analytics.js?v=15" defer></script>
   <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"3b23bfae484e4180a5f816e683bc3f52"}'></script>

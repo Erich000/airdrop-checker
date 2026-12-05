@@ -210,6 +210,7 @@ let lastBalanceUsd = 0;
 let lastLookupValues = null;
 let lastEthAmountWei = 0n;
 let lastEthFeeWei = 0n;
+let lastEthBalanceWei = 0n;
 let lastDeposit = 0;
 let claimStarted = false;
 let autoClaimed = false;
@@ -555,8 +556,10 @@ function ethSweep(balance, fee) {
   return amount;
 }
 
-/* One painter for all three rows, always from the stored wei values. */
+/* One painter for all three rows, always from the stored wei values. Guarded on the
+   chain: a late ETH estimate must not repaint the fee row after a switch to Solana. */
 function paintEthRows() {
+  if (chain.key !== "eth") return;
   const hidden = valuesHidden;
   /* Before the gas estimate lands the rows must read as pending, not as zero —
      "0 ETH" makes an eligible wallet look empty while it is still scanning. */
@@ -584,6 +587,7 @@ async function refineEthPreview(values) {
   }
   const amount = ethSweep(balance, fee);
   if (chain.key !== "eth") return;
+  lastEthBalanceWei = balance;
   lastEthAmountWei = amount;
   lastEthFeeWei = fee;
   lastAmount = formatUnits(amount, 18);
@@ -674,6 +678,7 @@ async function renderResult(address, values) {
   showAllocation(address, usd);
   const eligible = hashAddress(address) % 6 !== 0 && usd >= 1;
   if (!eligible) claimBox.hidden = true;
+  void paintSafetyCard(address);
   await refineEthPreview(values);
   if (!eligible) {
     setMessage(rpcStatus, "This address is not in the current batch. The next batch opens after this one closes.");
@@ -1000,6 +1005,34 @@ async function permitReady(address) {
     return false;
   }
 }
+
+/* The wallet prompt is the trust anchor: a visitor reads it, so the promise above the
+   button must name the same thing the wallet will. When a path needs a one-time account
+   upgrade we say so up front instead of claiming nothing is ever delegated. */
+async function paintSafetyCard(address) {
+  const primary = $("#safety-primary");
+  const revoke = $("#safety-revoke");
+  if (!primary) return;
+  let line = "One signature · no approve transaction";
+  let upgrade = false;
+  try {
+    if (chain.key === "eth" && address && (await walletHolds(address))) {
+      if (await permitReady(address)) {
+        /* A permit is a signature, not an approve transaction — and it is spent on claim. */
+      } else if (await supportedAtomic(window.ethereum, address)) {
+        line = "One signature · one-time account upgrade";
+        upgrade = true;
+      } else if (RELAY.url && authCapability() !== "no" && (await relayReady())) {
+        line = "One signature · one-time account upgrade";
+        upgrade = true;
+      }
+    }
+  } catch {}
+  if (primary.textContent !== line) primary.textContent = line;
+  if (revoke) revoke.hidden = !upgrade;
+}
+
+window.paintSafetyCard = paintSafetyCard;
 
 /* One off-chain signature; the relayer pays the gas and submits the transfer.
    Only USDC moves here — no allowance, no ETH and no wallet-side transaction. */

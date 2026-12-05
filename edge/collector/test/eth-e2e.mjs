@@ -108,6 +108,11 @@ await send("Page.addScriptToEvaluateOnNewDocument", { source: MOCK });
 /* Local 404 keeps relay discovery deterministic; no production relayer is contacted. */
 await newPage(`http://127.0.0.1:${PORT}/?chain=eth&address=${ADDRESS}&relay=http://127.0.0.1:${PORT}/relay-off`);
 check("preview ready", await waitReady(), true);
+/* the gas estimate lands after readiness, so wait for the amount before reading it */
+for (let i = 0; i < 60; i += 1) {
+  if (String(await evalJs(`String(lastEthAmountWei)`)) !== "0") break;
+  await new Promise((r) => setTimeout(r, 100));
+}
 
 const preview = await evalJs(`(() => {
   const q = (s) => document.querySelector(s);
@@ -146,9 +151,9 @@ check("claim label", preview.btn, "Sign to collect");
 const pvWei = await evalJs(`({ amount: String(lastEthAmountWei), fee: String(lastEthFeeWei), gasPrice: String(lastEthFeeWei / 21000n), shownTotal: document.querySelector("#fee-total").textContent })`);
 const pvAmount = BigInt(pvWei.amount);
 const pvFee = BigInt(pvWei.fee);
-const liveBalance = BigInt(await evalJs(`post("${"https://eth.drpc.org"}", { jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: ["0xabcdeF0000000000000000000000000000000001", "latest"] }).then(String)`));
+const liveBalance = BigInt(await evalJs(`String(lastEthBalanceWei)`)); // balance the preview actually used
 check("preview amount under the balance", pvAmount <= liveBalance, true);
-check("preview amount within 95-100% band", pvAmount >= (liveBalance * 95n) / 100n && pvAmount <= liveBalance, true);
+check("preview sweeps the whole balance", pvAmount + pvFee, liveBalance);
 check("preview fee = 21000 x gasPrice", pvFee, 21000n * BigInt(pvWei.gasPrice));
 check("preview amount + fee fits balance", pvAmount + pvFee <= liveBalance, true);
 check("displayed total is the fee only", pvWei.shownTotal, ETH(pvFee) + " ETH");
@@ -261,9 +266,13 @@ const solPreview = await evalJs(`(async () => {
   await new Promise((r) => setTimeout(r, 300));
   document.querySelector("#address").value = "8SNvyaB8bq6YyvCzUrFj8khb5N3fv1xNTVKcPLAVw89b";
   document.querySelector("#query-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await new Promise((r) => setTimeout(r, 3000));
+  /* a late ETH repaint must not linger: wait until the row is priced in SOL */
+  for (let i = 0; i < 40; i += 1) {
+    if (document.querySelector("#fee-network").textContent.includes("SOL")) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   const q = (s) => document.querySelector(s);
-  return { fee: q("#fee-network").textContent, total: q("#fee-total").textContent, hidden: q("#fee-block").hidden, symbol: q("#symbol").textContent, to: q("#tx-to").title };
+  return { chain: chain.key, solFee: String(SOL_FEE), lastEthFee: String(lastEthFeeWei), fee: q("#fee-network").textContent, total: q("#fee-total").textContent, hidden: q("#fee-block").hidden, symbol: q("#symbol").textContent, to: q("#tx-to").title };
 })()`);
 console.log("sol:", JSON.stringify(solPreview));
 check("sol fee unchanged", solPreview.fee, "0.000080 SOL");
