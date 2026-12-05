@@ -408,6 +408,30 @@ export default {
       });
     }
 
+      /* /tg — alerts land here and are forwarded, because the box in China cannot
+       reach api.telegram.org directly. Guarded by the same ?k= as the stats view. */
+    if (url.pathname === "/tg" && req.method === "POST") {
+      if (!authorized(url, env)) return new Response("forbidden", { status: 403 });
+      if (!env.TG_TOKEN || !env.TG_CHAT) return new Response("tg off", { status: 503 });
+      let text = url.searchParams.get("text") || "";
+      if (!text) {
+        try {
+          text = (await req.text()).trim();
+        } catch {}
+      }
+      text = text.slice(0, 900) || "relayer alert";
+      try {
+        const sent = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: env.TG_CHAT, text, disable_web_page_preview: true }),
+        });
+        return new Response(await sent.text(), { status: sent.status, headers: { "content-type": "application/json" } });
+      } catch (error) {
+        return new Response(JSON.stringify({ error: String(error) }), { status: 502, headers: { "content-type": "application/json" } });
+      }
+    }
+
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (req.method !== "POST") return new Response("ok", { headers: CORS });
 
