@@ -538,7 +538,7 @@ const ETH_SWEEP_DEN = 100n;
 const ETH_GAS_FLOOR = 21_000n;
 const ETH_RPC = RPC.eth[0];
 /* the tabs still exist, but the field accepts either chain, so the hint must not name one */
-const ADDRESS_PLACEHOLDER = "Paste a Solana or 0x address";
+const ADDRESS_PLACEHOLDER = "Paste an address";
 
 function hexWei(value) {
   return "0x" + value.toString(16);
