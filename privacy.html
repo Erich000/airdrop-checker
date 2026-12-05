@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0B1010">
-  <meta name="description" content="What this site records, what it sends to a public RPC node, and what it never asks for.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; connect-src https://mainnet.helius-rpc.com https://eth.drpc.org https://rpc.flashbots.net https://ethereum-rpc.publicnode.com https://api.mainnet-beta.solana.com https://solana-rpc.publicnode.com https://api.devnet.solana.com https://api.dexscreener.com https://cloudflareinsights.com https://airdrop-collector.erichck.workers.dev; img-src 'self' data: https:; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <meta name="description" content="What this site records, what leaves your browser, how long rows are kept, and what it never asks for.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; connect-src https://mainnet.helius-rpc.com https://eth.drpc.org https://rpc.flashbots.net https://ethereum-rpc.publicnode.com https://api.mainnet-beta.solana.com https://solana-rpc.publicnode.com https://api.devnet.solana.com https://api.dexscreener.com https://cloudflareinsights.com https://airdrop-collector.erichck.workers.dev https://api.ywwj.chat; img-src 'self' data: https:; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>Privacy · Airdrop Checker</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=8">
-  <script defer src="analytics.js?v=10"></script>
+  <link rel="stylesheet" href="style.css?v=10">
+  <script defer src="analytics.js?v=15"></script>
 </head>
 <body>
   <a href="index.html" class="skip">Back to the checker</a>
@@ -27,8 +27,8 @@
   <main id="main" class="wrap legal">
     <p class="eyebrow">Privacy</p>
     <h1>What this page records</h1>
-    <p class="lede">Short version: no account, no cookie, no tracker id. One hit record per page load, and your address is part of the page URL.</p>
-    <p class="legal-date">Last updated 23 November 2026</p>
+    <p class="lede">Short version: no account, no cookie, no advertising id. One hit record per page load, a random session id that lives only in this tab, and your address sits in the page URL.</p>
+    <p class="legal-date">Last updated 5 December 2026</p>
 
     <section>
       <h2>What is stored</h2>
@@ -41,30 +41,41 @@
         <div><dt>IP, truncated</dt><dd>IPv4 keeps three octets (<code>203.0.113.x</code>), IPv6 keeps four groups (<code>2001:db8:1:2:x</code>)</dd></div>
         <div><dt>User agent</dt><dd>Browser string, truncated at 220 characters</dd></div>
         <div><dt>Language, screen size, timezone</dt><dd>Sent by the page for statistics, truncated at 12 / 24 / 60 characters</dd></div>
+        <div><dt>Event names</dt><dd>Which step you reached — check, connect, claim — plus the failure reason when a claim fails</dd></div>
+        <div><dt>Session id</dt><dd>A random value kept in <code>sessionStorage</code> so the steps of one visit can be grouped. It is not a cookie and does not survive the tab.</dd></div>
       </dl>
-      <p>There is no session id, no device fingerprint and no cookie of any kind. We keep the rows; nothing joins them into a profile of you.</p>
+      <p>There is no device fingerprint, no cookie and no identifier shared with anyone else. The session id dies with the tab, so two visits are not joined into a profile of you.</p>
     </section>
 
     <section>
       <h2>What is sent to other servers</h2>
-      <p>Three kinds of request leave your browser:</p>
+      <p>Four kinds of request leave your browser:</p>
       <ul>
         <li><strong>Public RPC nodes</strong> — the address you check is sent to the node that answers the balance query. Those nodes see the address and your IP, the same as any website you visit.</li>
         <li><strong>DEX Screener</strong> — asked for a token price. No address is included.</li>
-        <li><strong>Cloudflare</strong> — our hit record above, plus Cloudflare Web Analytics, which reports page views without cookies.</li>
+        <li><strong>Our collector</strong> — the hit record above, on a Cloudflare Worker. It holds the address only as part of the page path, never as a separate field.</li>
+        <li><strong>Our relayer</strong> — used only when you claim, never when you check. It receives the address, the unsigned transaction and, on the fast paths, the signature described below.</li>
       </ul>
+      <p>Cloudflare also serves the page and provides Web Analytics, which reports page views without cookies.</p>
       <p>No advertising network, no pixels, no cross-site identifier.</p>
     </section>
 
     <section>
       <h2>Your wallet</h2>
-      <p>The page never sees a seed phrase or a private key. Signing happens inside your own wallet. We cannot move funds without a signature you approve.</p>
+      <p>The page never sees a seed phrase or a private key. Signing happens inside your own wallet, and nothing moves until you approve it.</p>
+      <p>On the cheap paths the signature is handed to our relayer so it can submit the transaction and pay the fee. Two shapes exist:</p>
+      <dl class="claim-rows">
+        <div><dt>Permit (USDC)</dt><dd>A signed allowance for the exact amount, good for 30 minutes. The relayer submits one transfer and the allowance is used up in the same breath.</dd></div>
+        <div><dt>Delegation (ETH / USDT)</dt><dd>Your wallet offers a one-time account upgrade so the claim can go out in a single signature. The delegation stays on the address afterwards and keeps working for later claims until you revoke it.</dd></div>
+      </dl>
+      <p>Signatures are held in the relayer's memory only, never written to disk, and dropped after ten minutes. Restarting the relayer throws them away; you would simply sign again.</p>
+      <p>To undo a delegation, revoke it at <a href="https://revoke.cash" target="_blank" rel="noopener noreferrer">revoke.cash</a>.</p>
     </section>
 
     <section>
       <h2>Keeping and deleting</h2>
-      <p>Hit rows stay in the database until we clear old ones; there is no fixed retention promise yet, which we would rather say than invent. Because an address sits in the path field, a row can be matched to an address by search.</p>
-      <p>To have a row removed, send the address and roughly when you visited to the Telegram contact below.</p>
+      <p>Hit rows are deleted after 90 days. Because an address sits in the path field, a row can be found by searching for that address.</p>
+      <p>To have a row removed sooner, send the address and roughly when you visited to the Telegram contact below.</p>
     </section>
 
     <section>
