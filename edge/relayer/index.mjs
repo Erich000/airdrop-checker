@@ -25,6 +25,9 @@ const MAX_GAS = BigInt(process.env.MAX_GAS || 400000);
 /* Below this the relayer stops advertising the sponsored paths, so visitors fall back to
    paying their own fee instead of hitting a wallet prompt that cannot be funded. */
 const MIN_ETH = BigInt(process.env.MIN_ETH || "800000000000000");
+/* Same idea for Solana: below this the sponsor stops being advertised, because a
+   sponsored claim sweeps to exactly zero and cannot pay a fee if it then fails. */
+const MIN_SOL = BigInt(process.env.MIN_SOL || "2000000");
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || "*";
 /* Solana has no EIP-7702; the most it can offer is paying the network fee so a wallet
    holding only tokens can still claim. The user still signs the transfer itself. */
@@ -379,6 +382,21 @@ async function lowGas() {
   return lowGasState;
 }
 
+let lowSolState = false;
+let lowSolAt = 0;
+async function lowSol() {
+  if (!solRelayer) return true;
+  const now = Date.now();
+  if (now - lowSolAt < 60_000) return lowSolState;
+  lowSolAt = now;
+  try {
+    lowSolState = (await solRelayer.conn.getBalance(solRelayer.keypair.publicKey)) < MIN_SOL;
+  } catch {
+    /* keep the previous answer rather than flap */
+  }
+  return lowSolState;
+}
+
 const solRelayer = (() => {
   if (!SOL_RPC || !SOL_RELAYER_KEY) return null;
   try {
@@ -435,7 +453,7 @@ const server = createServer(async (req, res) => {
         permit: Boolean(USDC) && !low,
         lowGas: low,
         delegate: DELEGATE,
-        sol: solRelayer
+        sol: solRelayer && !(await lowSol())
           ? { enabled: true, cluster: SOL_CLUSTER, feePayer: solRelayer.keypair.publicKey.toBase58() }
           : { enabled: false },
       });

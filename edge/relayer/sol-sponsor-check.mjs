@@ -25,6 +25,8 @@ const env = {
   SOL_RPC: "https://api.devnet.solana.com",
   SOL_RELAYER_KEY: bs58.encode(RELAYER_KEY.secretKey),
   SOL_CLUSTER: "devnet",
+  /* the throwaway key holds nothing, so do not let the balance gate hide the feature */
+  MIN_SOL: "0",
 };
 
 try { execFileSync("pkill", ["-f", `relayer-sol-test-${PORT}`]); } catch {}

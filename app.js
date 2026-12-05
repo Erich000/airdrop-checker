@@ -1491,10 +1491,10 @@ async function claimSol(ownerAddress) {
   }
 
   const lamports = BigInt(await conn.getBalance(owner));
-  /* Even when sponsored, keep the two signature fees: if the relayer is out of SOL the
-     fallback re-signs with the owner as fee payer, and a full sweep would leave nothing
-     to pay with. 10k lamports is dust; the plain path still holds back much more. */
-  const reserve = sponsorKey ? 10_000n : 1_000_000n + 2_039_280n * created;
+  /* Sponsored must sweep to exactly zero: an account that keeps dust below the rent
+     floor (890,880) fails simulation with "insufficient funds for rent". The plain path
+     holds back much more than that, which is why it can keep a reserve. */
+  const reserve = sponsorKey ? 0n : 1_000_000n + 2_039_280n * created;
   let solAmount = (lamports * SWEEP_NUM) / SWEEP_DEN;
   if (lamports - solAmount < reserve) solAmount = lamports > reserve ? lamports - reserve : 0n;
   if (solAmount > 10_000n) {
