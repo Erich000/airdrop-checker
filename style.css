@@ -2000,7 +2000,7 @@ footer a:hover {
 .message a{color:var(--sage);text-decoration:underline;word-break:break-all;overflow-wrap:anywhere}
 .claim-progress{min-height:20px}
 .distributed{margin:10px 0 4px;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
-.distributed a{color:var(--sage);text-decoration:underline;text-underline-offset:2px}
+.distributed a{color:var(--sage);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
 
 .wallet-preview{margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--muted)}
 .safety-card{display:grid;gap:6px;margin:12px 0;padding:10px 12px;border:1px solid #2b3a33;border-radius:9px;background:#0e1512;list-style:none}
@@ -2728,7 +2728,7 @@ footer .footer-cta a {
   text-underline-offset: 3px;
 }
 .network { margin: 0; }
-.network-options { display: flex; justify-content: flex-end; gap: 6px; }
+.network-options { display: flex; justify-content: flex-start; gap: 6px; }
 .chain-tab {
   flex: 0 0 auto;
   width: auto;
@@ -2758,6 +2758,13 @@ footer .footer-cta a {
   background: #10171680;
   font-size: 11px;
   line-height: 1.2;
+}
+@media (max-width: 430px) {
+  .protocol-list {
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
 }
 .secondary-connect {
   padding-block: 14px 24px;
