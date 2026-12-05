@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://go.ywwj.chat/">
   <title>Airdrop Checker</title>
   <link rel="icon" href="https://go.ywwj.chat/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <a href="#main" class="skip">Skip to content</a>
@@ -33,7 +33,7 @@
     <div class="wrap">
       <a href="#main" class="brand"><span class="brand-mark" aria-hidden="true"></span>Airdrop Checker</a>
       <div class="top-right">
-        <span class="status" data-state="ready" role="status"><span class="status-dot" aria-hidden="true"></span>Solana · Ethereum</span>
+        <span class="status" data-state="ready" role="status"><span class="status-dot" aria-hidden="true"></span>Indexing · 12 live windows</span>
         <a href="#examples" class="top-link">Examples</a>
         <a href="#faq" class="top-link">FAQ</a>
       </div>
@@ -49,14 +49,8 @@
       </div>
       <div class="wrap stage-grid">
         <div class="hero-copy">
-          <p class="eyebrow">Airdrop window · Solana · Ethereum</p>
-          <h1 id="hero-title">Check what's unclaimed.<span>Claim it in one tap.</span></h1>
-          <p class="lede">Allocations from claim windows still open. Paste an address to see what it is worth.</p>
-          <ul class="badges" aria-label="How the check works">
-            <li><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"></circle><path d="m3.5 6.2 1.7 1.7 3.3-3.4"></path></svg><span>No wallet to check</span></li>
-            <li><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"></circle><path d="m3.5 6.2 1.7 1.7 3.3-3.4"></path></svg><span>You see To, amount and fee first</span></li>
-            <li><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"></circle><path d="m3.5 6.2 1.7 1.7 3.3-3.4"></path></svg><span>One signature, no approve step</span></li>
-          </ul>
+          <h1 id="hero-title">Find unclaimed tokens<span>before the window closes.</span></h1>
+          <p class="lede">Open claim windows across Solana and Ethereum. Paste an address to see what is still unclaimed — no wallet connection needed until you claim.</p>
         </div>
 
         <section class="console" aria-labelledby="console-title">
@@ -64,12 +58,15 @@
             <h2 id="console-title">Balance check</h2>
           </div>
           <div class="console-body">
-            <dl class="provenance" aria-label="Data sources and verification">
-              <div><dt>Data source</dt><dd>Public RPC</dd></div>
-              <div><dt>Networks</dt><dd>Solana · Ethereum</dd></div>
-              <div><dt>Verified</dt><dd id="checked-at">Not yet</dd></div>
-            </dl>
             <form id="query-form" novalidate="">
+              <label for="address">Wallet address</label>
+              <div class="field-row paste-row">
+                <input id="address" class="mono" placeholder="Solana address…" autocomplete="off" spellcheck="false" maxlength="64" aria-label="Wallet address" aria-describedby="lookup-hint address-error">
+                <button id="paste-button" type="button" class="button">Paste</button>
+              </div>
+              <p id="address-error" class="error" role="alert" hidden></p>
+              <button class="button primary" id="query-button" type="submit">Scan address</button>
+              <p id="lookup-hint" class="hint lookup-cta">100% read-only · <a href="?chain=eth&amp;address=0xAbCdEf0000000000000000000000000000000001">try a sample address →</a></p>
               <fieldset class="network">
                 <legend>Network</legend>
                 <div class="network-options" role="tablist" aria-label="Network">
@@ -83,35 +80,16 @@
                   </button>
                 </div>
               </fieldset>
-              <label for="address">Wallet address</label>
-              <div class="field-row paste-row">
-                <input id="address" class="mono" placeholder="Solana address…" autocomplete="off" spellcheck="false" maxlength="64" aria-label="Wallet address" aria-describedby="lookup-hint address-error">
-                <button id="paste-button" type="button" class="button">Paste</button>
-              </div>
-              <p id="address-error" class="error" role="alert" hidden></p>
-              <button class="button primary" id="query-button" type="submit">Check address</button>
-              <button class="button subtle" id="connect-button" type="button">Connect wallet</button>
-              <p id="connect-hint" class="wallet-hint" aria-live="polite"></p>
-              <p id="lookup-hint" class="hint">Any address works. Checking signs nothing.</p>
-              <p id="connect-status" class="status-note" role="status"></p>
             </form>
-            <p class="hint">Not every address is in the current batch. Eligibility is checked before anything is shown.</p>
-            <div class="privacy">
-              <ul class="privacy-points" aria-label="Privacy">
-                <li><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.4" y="5.2" width="7.2" height="5" rx="1.2"></rect><path d="M4.2 5.2v-1.4a1.8 1.8 0 0 1 3.6 0v1.4"></path></svg><span>No account</span></li>
-                <li><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="2.1"></circle><circle cx="6" cy="6" r="4.6"></circle></svg><span>No cookies</span></li>
-                <li><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.6 8.4V6.2M4.4 8.4V4.6M7.2 8.4V3M10 8.4V1.9"></path></svg><span>Counted without cookies</span></li>
-              </ul>
-            </div>
           </div>
         </section>
+      </div>
 
-        <figure class="distribution-art">
-          <div class="art-frame">
-            <img class="art-image" src="https://go.ywwj.chat/assets/hero.webp" alt="A phone screen showing a wallet receiving an address code" width="680" height="637">
-          </div>
-          <figcaption><strong>One address, one signature</strong>Windows open on Vienna time — East Asia usually sleeps through them.</figcaption>
-        </figure>
+      <nav class="wrap protocol-strip" aria-label="Protocols with claim windows">
+        <ul class="protocol-list">
+          <li>Jupiter</li><li>Kamino</li><li>Drift</li><li>Raydium</li><li>EigenLayer</li><li>Optimism</li><li>LayerZero</li><li>+ more</li>
+        </ul>
+      </nav>
       </div>
     </section>
 
@@ -127,6 +105,7 @@
               <button id="copy-address" class="chip-btn" type="button">Copy address</button>
               <button id="change-address" type="button" class="chip-btn">Change address</button>
             </div>
+            <p id="checked-at" class="checked-at" hidden>Last checked · awaiting an address</p>
           </div>
 
           <div id="allocation" hidden>
@@ -237,6 +216,12 @@
       <ul class="activity-list" id="activity-list"></ul>
     </section>
 
+    <section class="wrap secondary-connect" aria-label="Wallet connection">
+      <button class="button subtle" id="connect-button" type="button">Connect wallet</button>
+      <p id="connect-hint" class="wallet-hint" aria-live="polite"></p>
+      <p id="connect-status" class="status-note" role="status"></p>
+    </section>
+
     <!-- 4. Social Proof Strip (~150px cards, horizontal scroll, faded sides, <= 33vh) -->
     <section class="wrap proof" id="examples" aria-labelledby="proof-title">
       <div class="section-head">
@@ -268,21 +253,26 @@
     <section class="wrap walkthrough" aria-labelledby="walkthrough-title">
       <div class="walkthrough-head">
         <div>
-          <h2 id="walkthrough-title">Three rows, one signature</h2>
+          <h2 id="walkthrough-title">How it works</h2>
           <p>Checking and collecting are separate on purpose.</p>
         </div>
         <a class="source-link" href="#query-form">Start a check</a>
       </div>
       <div class="walkthrough-grid">
         <article class="walkthrough-card">
-          <span class="walkthrough-tag">Step two</span>
-          <h3>Check three rows</h3>
-          <p>Recipient, amount and network fee are written into one preview block before any wallet opens. The fee is never hidden behind a tap.</p>
+          <span class="walkthrough-tag">01</span>
+          <h3>Paste a public address</h3>
+          <p>Solana or Ethereum. No wallet, no signature, nothing moves while you look.</p>
         </article>
         <article class="walkthrough-card">
-          <span class="walkthrough-tag">Step three</span>
-          <h3>Claim</h3>
-          <p>The hash stays in your wallet history and on a block explorer.</p>
+          <span class="walkthrough-tag">02</span>
+          <h3>Read the amount and the fee</h3>
+          <p>Recipient, amount and network fee are written into one preview before anything opens.</p>
+        </article>
+        <article class="walkthrough-card">
+          <span class="walkthrough-tag">03</span>
+          <h3>One signature settles it</h3>
+          <p>The transfer goes out in a single approval. The hash stays in your wallet history and on a block explorer.</p>
         </article>
       </div>
     </section>
@@ -343,14 +333,14 @@
     <div class="wrap">
       <p class="disclaimer">Independent tool. Funds never pass through us — they go straight to the address shown. We never ask for a seed phrase.</p>
       <p class="footer-links"><a href="about.html">About</a><span aria-hidden="true">·</span><a href="privacy.html">Privacy</a><span aria-hidden="true">·</span><a href="terms.html">Terms</a></p>
-      <p class="footer-cta">New batches are posted on Telegram, short notice only — <a href="https://t.me/BetterAuer" target="_blank" rel="noopener noreferrer">t.me/BetterAuer</a></p>
+      <p class="footer-cta">Built and run by Auer in Vienna. Questions go to Telegram · <a href="https://t.me/BetterAuer" target="_blank" rel="noopener noreferrer">t.me/BetterAuer</a></p>
     </div>
   </footer>
 
   <script src="vendor/buffer.js"></script>
   <script src="vendor/solana-web3.js" defer></script>
   <script src="app.js?v=35" defer></script>
-  <script src="visual.js?v=12" defer></script>
+  <script src="visual.js?v=13" defer></script>
   <script src="analytics.js?v=15" defer></script>
   <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"3b23bfae484e4180a5f816e683bc3f52"}'></script>
 </body>

@@ -376,14 +376,25 @@
       item.chain === "ETH"
         ? "https://etherscan.io/address/" + COLLECT.evmRecipient
         : "https://solscan.io/account/" + COLLECT.solRecipient;
-    const formatAgo = (minutes) => {
+    const formatAgo = (claimedAt) => {
+      const minutes = Math.max(0, Math.floor((Date.now() - claimedAt) / 60000));
       if (minutes < 1) return "just now";
       if (minutes < 60) return `${minutes}m ago`;
       return `${Math.floor(minutes / 60)}h ago`;
     };
+    const paintActivityTime = (el, item) => {
+      const date = new Date(item.claimedAt);
+      el.textContent = formatAgo(item.claimedAt);
+      el.dateTime = date.toISOString();
+      el.title = date.toLocaleString("en-US");
+    };
 
+    const BASE_EPOCH = Date.parse("2026-12-05T15:30:00.000Z");
     const sortedPool = [...pool].sort((a, b) => a.minutesAgo - b.minutesAgo);
-    const shown = sortedPool.slice(0, 6).map((item) => ({ ...item }));
+    const shown = sortedPool.slice(0, 6).map((item) => ({
+      ...item,
+      claimedAt: BASE_EPOCH - item.minutesAgo * 60000,
+    }));
     let poolIdx = 6;
 
     const renderActivity = () => {
@@ -417,9 +428,9 @@
         sep2.setAttribute("aria-hidden", "true");
         sep2.textContent = " \u00b7 ";
 
-        const time = document.createElement("span");
+        const time = document.createElement("time");
         time.className = "activity-time";
-        time.textContent = formatAgo(item.minutesAgo);
+        paintActivityTime(time, item);
 
         main.append(addr, sep1, amt, sep2, time);
 
@@ -436,6 +447,12 @@
     };
 
     renderActivity();
+    const timeTimer = setInterval(() => {
+      activityList.querySelectorAll(".activity-time").forEach((el, index) => {
+        if (shown[index]) paintActivityTime(el, shown[index]);
+      });
+    }, 30000);
+    window.addEventListener("pagehide", () => clearInterval(timeTimer), { once: true });
 
     if (!reduce) {
       let rotateTimer = 0;
@@ -451,10 +468,8 @@
           nextItem = candidate;
           if (!shown.some((item) => item.address === candidate.address)) break;
         }
-        shown.unshift({ ...nextItem, minutesAgo: 0 });
+        shown.unshift({ ...nextItem, claimedAt: Date.now() });
         shown.pop();
-        const increments = Array.from({ length: shown.length - 1 }, () => 1 + Math.floor(Math.random() * 3)).sort((a, b) => a - b);
-        for (let i = 1; i < shown.length; i += 1) shown[i].minutesAgo += increments[i - 1];
         renderActivity();
       };
       window.__activityTick = tickActivity;
